@@ -1,5 +1,11 @@
 # @xsynaptic/astro-comments
 
+## 0.7.0
+
+### Minor Changes
+
+- `createdAt` and a registry page's `closesAt` are ISO 8601 UTC strings as `toISOString()` writes them; `created_at` is `TEXT` in a `STRICT` table that checks its format and `is_owner`, and `astro-comments schema` writes the table without a marker line
+
 ## 0.6.0
 
 ### Minor Changes
