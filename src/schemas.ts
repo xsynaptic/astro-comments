@@ -10,7 +10,7 @@ export const approvedCommentSchema = z.object({
 	author: z.string(),
 	authorUrl: z.string().optional(),
 	body: z.string(),
-	createdAt: z.number(),
+	createdAt: z.iso.datetime({ precision: 3 }),
 	emailHash: z.string().optional(),
 	id: z.string(),
 	isOwner: z.boolean(),

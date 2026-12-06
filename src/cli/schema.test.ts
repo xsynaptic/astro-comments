@@ -16,7 +16,7 @@ afterEach(async () => {
 	await rm(directory, { recursive: true });
 });
 
-test('writes a marked migration after the highest number, and it builds the table', async () => {
+test('writes a migration after the highest number, and it builds the table', async () => {
 	await writeFile(path.join(directory, '0007_stats.sql'), 'CREATE TABLE listens (id TEXT);');
 
 	const written = await writeSchemaMigration(directory);
@@ -26,7 +26,6 @@ test('writes a marked migration after the highest number, and it builds the tabl
 	database.exec(sql);
 
 	expect(path.basename(written)).toBe('0008_astro_comments.sql');
-	expect(sql.split('\n', 1)[0]).toBe('-- @xsynaptic/astro-comments 0000-initial');
 	expect(database.prepare(`SELECT count(*) AS total FROM comments`).get()).toEqual({ total: 0 });
 });
 
@@ -39,7 +38,7 @@ test('refuses a folder holding its own earlier output', async () => {
 	expect(await readdir(directory)).toHaveLength(1);
 });
 
-test('refuses a folder whose unmarked migration creates the table', async () => {
+test('refuses a folder whose hand-written migration creates the table', async () => {
 	await writeFile(
 		path.join(directory, '0001-comments.sql'),
 		'create table if not exists "comments" (id TEXT);',

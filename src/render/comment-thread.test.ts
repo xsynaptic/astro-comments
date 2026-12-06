@@ -16,7 +16,7 @@ function toComments(fixtures: Array<CommentFixture>): Array<ApprovedComment> {
 	return fixtures.map(({ emailHash, id, parentId }, index) => ({
 		author: id,
 		body: id,
-		createdAt: 1_577_836_800 + index * 60,
+		createdAt: new Date((1_577_836_800 + index * 60) * 1000).toISOString(),
 		id,
 		isOwner: false,
 		thread: 'posts/entry',

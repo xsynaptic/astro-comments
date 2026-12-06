@@ -4,17 +4,11 @@ import path from 'node:path';
 
 import type { D1LocalOptions } from '#cloudflare/d1-local-binding.ts';
 
-const initialMigration = '0000-initial';
-
 // Through the package's own export, so the source and the build resolve the same file
 const initialMigrationPath = createRequire(import.meta.url).resolve(
-	`@xsynaptic/astro-comments/migrations/${initialMigration}.sql`,
+	'@xsynaptic/astro-comments/migrations/0000-initial.sql',
 );
 
-// Lets a later version tell which package migrations a site already holds
-const migrationMarker = `-- @xsynaptic/astro-comments ${initialMigration}`;
-
-// Matches unmarked tables too, from a site that predates this command or copied the schema by hand
 const createsCommentsTable = /\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?["'`[]?comments\b/i;
 
 // Named as `wrangler d1 migrations create` names one
@@ -35,9 +29,8 @@ export async function writeSchemaMigration(migrationsDirectory: string): Promise
 		migrationsDirectory,
 		`${String(highest + 1).padStart(4, '0')}_astro_comments.sql`,
 	);
-	const schema = await readFile(initialMigrationPath, 'utf8');
 
-	await writeFile(filePath, `${migrationMarker}\n${schema}`, { flag: 'wx' });
+	await writeFile(filePath, await readFile(initialMigrationPath, 'utf8'), { flag: 'wx' });
 
 	return filePath;
 }

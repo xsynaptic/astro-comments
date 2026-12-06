@@ -22,13 +22,13 @@ function row(overrides: Partial<WordPressCommentRow> = {}): WordPressCommentRow 
 }
 
 describe('toImportedComment', () => {
-	test('keys the row by its WordPress id, in UTC epoch seconds, with the body converted', async () => {
+	test('keys the row by its WordPress id, its GMT date as UTC, with the body converted', async () => {
 		await expect(
 			toImportedComment(row(), { isOwner: false, thread: 'mixes/voyager' }),
 		).resolves.toEqual({
 			author: 'Reader',
 			body: 'A **fine** mix.',
-			createdAt: 1_339_196_462,
+			createdAt: '2012-06-08T23:01:02.000Z',
 			id: 'wp-792',
 			isOwner: false,
 			source: 'wordpress',

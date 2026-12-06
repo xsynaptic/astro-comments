@@ -33,7 +33,7 @@ export function printComment(stored: StoredComment, marker: string): void {
 			: styleText(['blue', 'underline'], comment.authorUrl),
 	].filter((part) => part !== undefined);
 	const meta = [
-		`${new Date(comment.createdAt * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`,
+		`${comment.createdAt.slice(0, 16).replace('T', ' ')} UTC`,
 		comment.id,
 		comment.parentId === undefined ? undefined : `reply to ${comment.parentId}`,
 	].filter((part) => part !== undefined);

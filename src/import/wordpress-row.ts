@@ -20,7 +20,7 @@ export interface ImportedComment {
 	authorEmail?: string;
 	authorUrl?: string;
 	body: string;
-	createdAt: number;
+	createdAt: string;
 	emailHash?: string;
 	id: string;
 	isOwner: boolean;
@@ -45,20 +45,20 @@ export async function toImportedComment(
 	{ isOwner, thread }: { isOwner: boolean; thread: string },
 ): Promise<ImportedComment> {
 	const status = statusByApproval[row.comment_approved];
-	const createdAt = Date.parse(`${row.comment_date_gmt.replace(' ', 'T')}Z`) / 1000;
+	const createdAtMs = Date.parse(`${row.comment_date_gmt.replace(' ', 'T')}Z`);
 
 	if (!status)
 		throw new Error(
 			`Comment ${String(row.comment_ID)} has an unknown status "${row.comment_approved}"`,
 		);
 
-	if (Number.isNaN(createdAt))
+	if (Number.isNaN(createdAtMs))
 		throw new TypeError(`Comment ${String(row.comment_ID)} has no GMT date`);
 
 	const comment: ImportedComment = {
 		author: toDisplayName(row.comment_author),
 		body: toCommentBody(htmlToCommentMarkdown(row.comment_content)),
-		createdAt,
+		createdAt: new Date(createdAtMs).toISOString(),
 		id: `wp-${String(row.comment_ID)}`,
 		isOwner,
 		source: 'wordpress',

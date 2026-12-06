@@ -19,7 +19,14 @@ afterEach(async () => {
 });
 
 function approved(id: string, thread: string): ApprovedComment {
-	return { author: 'Reader', body: 'A comment.', createdAt: 1, id, isOwner: false, thread };
+	return {
+		author: 'Reader',
+		body: 'A comment.',
+		createdAt: '2020-01-01T00:00:00.000Z',
+		id,
+		isOwner: false,
+		thread,
+	};
 }
 
 function storeOf(rows: Array<ApprovedComment>): CommentModerationStore {

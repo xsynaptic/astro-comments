@@ -29,14 +29,14 @@ for (const [id, status] of [
 ] as const) {
 	database
 		.prepare(
-			`INSERT INTO comments (id, thread, author, body, status, created_at) VALUES (?, ?, 'Seeded reader', ?, ?, 1577836800)`,
+			`INSERT INTO comments (id, thread, author, body, status, created_at) VALUES (?, ?, 'Seeded reader', ?, ?, '2020-01-01T00:00:00.000Z')`,
 		)
 		.run(id, playgroundThread, `A seeded ${status} comment.`, status);
 }
 
 database
 	.prepare(
-		`INSERT INTO comments (id, thread, parent_id, author, author_url, body, status, created_at) VALUES ('seeded-reply', ?, ?, 'Seeded replier', 'https://example.com/', 'A seeded reply.', 'approved', 1577840400)`,
+		`INSERT INTO comments (id, thread, parent_id, author, author_url, body, status, created_at) VALUES ('seeded-reply', ?, ?, 'Seeded replier', 'https://example.com/', 'A seeded reply.', 'approved', '2020-01-01T01:00:00.000Z')`,
 	)
 	.run(playgroundThread, approvedParentId);
 

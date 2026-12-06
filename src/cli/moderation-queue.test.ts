@@ -32,7 +32,7 @@ function seed(rows: Array<{ email?: string; id: string }>): void {
 	comments = rows.map(({ email, id }, index) => ({
 		author: 'Reader',
 		body: 'A comment.',
-		createdAt: index,
+		createdAt: new Date(index * 1000).toISOString(),
 		id,
 		isOwner: false,
 		source: 'web',

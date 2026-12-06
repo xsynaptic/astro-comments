@@ -9,8 +9,8 @@ export const commentStatuses = ['approved', 'pending', 'rejected', 'spam'] as co
 export type CommentStatus = (typeof commentStatuses)[number];
 
 export interface CommentStore {
-	// `since` is in epoch seconds, and every status counts
-	countRecentComments: (ipHash: string, since: number) => Promise<number>;
+	// Every status counts
+	countRecentComments: (ipHash: string, since: string) => Promise<number>;
 	findApprovedParent: (parentId: string) => Promise<string | undefined>;
 	insert: (comment: NewComment) => Promise<void>;
 }
@@ -30,7 +30,7 @@ export interface NewComment {
 	authorEmail?: string;
 	authorUrl?: string;
 	body: string;
-	createdAt: number;
+	createdAt: string;
 	emailHash?: string;
 	id: string;
 	ipHash?: string;

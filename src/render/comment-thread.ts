@@ -30,7 +30,7 @@ export function gatherComments(
 
 	for (const key of keys) comments.push(...(commentsByThread.get(key) ?? []));
 
-	return comments.toSorted((left, right) => left.createdAt - right.createdAt);
+	return comments.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
 // A reply whose parent is missing becomes a root, so a rejected parent never hides its replies
@@ -89,7 +89,7 @@ function toNode(comment: ApprovedComment, avatarSize: number): CommentNode {
 		authorHref: toAuthorHref(comment.authorUrl),
 		avatar: toGravatarAvatar(comment.emailHash, avatarSize),
 		bodyHtml: renderCommentBody(comment.body),
-		date: new Date(comment.createdAt * 1000),
+		date: new Date(comment.createdAt),
 		id: comment.id,
 		isOwner: comment.isOwner,
 		replies: [],

@@ -100,7 +100,7 @@ async function isOverRateLimit(
 	ipHash: string,
 	{ maximumComments, windowSeconds }: Required<CommentRateLimit>,
 ): Promise<boolean> {
-	const since = Math.floor(Date.now() / 1000) - windowSeconds;
+	const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
 
 	return (await store.countRecentComments(ipHash, since)) >= maximumComments;
 }
@@ -234,7 +234,7 @@ async function toNewComment(submission: Submission, ipHash: string): Promise<New
 	const comment: NewComment = {
 		author: submission.author,
 		body: submission.body,
-		createdAt: Math.floor(Date.now() / 1000),
+		createdAt: new Date().toISOString(),
 		id: createCommentId(),
 		ipHash,
 		thread: submission.thread,

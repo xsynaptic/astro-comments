@@ -18,6 +18,10 @@ VALUES (?, ?, ?, 'Reader', ?, ?, 'An old comment.', ?, 'wordpress', ?)`;
 
 let database: DatabaseSync;
 
+function at(seconds: number): string {
+	return new Date(seconds * 1000).toISOString();
+}
+
 beforeEach(() => {
 	database = new DatabaseSync(':memory:');
 	database.exec(schema);
@@ -56,10 +60,32 @@ function seed(
 				row.email ?? null,
 				0,
 				row.status,
-				row.createdAt ?? 1_577_836_800,
+				at(row.createdAt ?? 1_577_836_800),
 			);
 	}
 }
+
+describe('the table', () => {
+	test("refuses a time in any form but toISOString's: epoch seconds, SQLite's own, an impossible date", () => {
+		const insert = database.prepare(
+			`INSERT INTO comments (id, thread, author, body, created_at) VALUES ('id', 'mixes/voyager', 'Reader', 'Hi.', ?)`,
+		);
+
+		for (const createdAt of [1_577_836_800, '2020-01-01 00:00:00', '2020-13-01T00:00:00.000Z']) {
+			expect(() => insert.run(createdAt)).toThrow('CHECK constraint failed');
+		}
+
+		insert.run('2020-01-01T00:00:00.000Z');
+	});
+
+	test('refuses an Owner flag other than 0 or 1', () => {
+		expect(() => {
+			database.exec(
+				`INSERT INTO comments (id, thread, author, body, is_owner, created_at) VALUES ('id', 'mixes/voyager', 'Reader', 'Hi.', 2, '2020-01-01T00:00:00.000Z')`,
+			);
+		}).toThrow('CHECK constraint failed');
+	});
+});
 
 describe('the write path', () => {
 	test("finds an approved parent's thread, and nothing for any other status", async () => {
@@ -81,7 +107,7 @@ describe('the write path', () => {
 		await createD1CommentStore(createBinding()).insert({
 			author: 'Reader',
 			body: 'A comment worth keeping.',
-			createdAt: 1_763_899_200,
+			createdAt: '2025-11-23T12:00:00.000Z',
 			id: 'k7d2mqzx4a',
 			thread: 'mixes/voyager',
 		});
@@ -92,7 +118,7 @@ describe('the write path', () => {
 				author_email: null,
 				author_url: null,
 				body: 'A comment worth keeping.',
-				created_at: 1_763_899_200,
+				created_at: '2025-11-23T12:00:00.000Z',
 				email_hash: null,
 				id: 'k7d2mqzx4a',
 				ip_hash: null,
@@ -111,7 +137,7 @@ describe('the write path', () => {
 			authorEmail: 'reader@example.test',
 			authorUrl: 'https://example.test/',
 			body: 'A reply.',
-			createdAt: 1_763_899_200,
+			createdAt: '2025-11-23T12:00:00.000Z',
 			emailHash: 'email-hash',
 			id: 'k7d2mqzx4a',
 			ipHash: 'ip-hash',
@@ -142,11 +168,11 @@ describe('the write path', () => {
 			['too-old', 'pending', 1000, 'visitor'],
 			['someone-else', 'pending', 2004, 'other'],
 		] as const) {
-			insert.run(id, status, createdAt, ipHash);
+			insert.run(id, status, at(createdAt), ipHash);
 		}
 
 		await expect(
-			createD1CommentStore(createBinding()).countRecentComments('visitor', 1500),
+			createD1CommentStore(createBinding()).countRecentComments('visitor', at(1500)),
 		).resolves.toBe(4);
 	});
 
@@ -160,9 +186,9 @@ describe('the write path', () => {
 			},
 		});
 
-		await store.countRecentComments('visitor', 0);
+		await store.countRecentComments('visitor', at(0));
 
-		const plan = database.prepare(`EXPLAIN QUERY PLAN ${countSql}`).all(0, 'visitor');
+		const plan = database.prepare(`EXPLAIN QUERY PLAN ${countSql}`).all(at(0), 'visitor');
 
 		expect(plan.map((step) => step.detail).join(' ')).toContain('USING INDEX comments_status');
 	});
@@ -183,7 +209,7 @@ describe('moderation', () => {
 			author: 'Reader',
 			authorEmail: 'reader@example.test',
 			body: 'An old comment.',
-			createdAt: 10,
+			createdAt: at(10),
 			id: 'older',
 			isOwner: false,
 			source: 'wordpress',
@@ -213,7 +239,7 @@ describe('moderation', () => {
 
 	test('answers an approved comment in the render shape, with no private column', async () => {
 		database.exec(`INSERT INTO comments (id, thread, parent_id, author, author_email, author_url, email_hash, is_owner, body, status, source, created_at, ip_hash)
-VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'https://example.test/', 'a-hash', 1, 'Thanks.', 'approved', 'wordpress', 1577836800, 'ip-hash')`);
+VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'https://example.test/', 'a-hash', 1, 'Thanks.', 'approved', 'wordpress', '2020-01-01T00:00:00.000Z', 'ip-hash')`);
 
 		await expect(
 			createD1CommentStore(createBinding(), { publishEmailHash: true }).listApproved(),
@@ -222,7 +248,7 @@ VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'http
 				author: 'Basilisk',
 				authorUrl: 'https://example.test/',
 				body: 'Thanks.',
-				createdAt: 1_577_836_800,
+				createdAt: '2020-01-01T00:00:00.000Z',
 				emailHash: 'a-hash',
 				id: 'wp-2',
 				isOwner: true,
@@ -234,7 +260,7 @@ VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'http
 
 	test('leaves the email hash out of approved comments unless told to publish it', async () => {
 		database.exec(`INSERT INTO comments (id, thread, author, email_hash, body, status, created_at)
-VALUES ('hashed', 'mixes/voyager', 'Reader', 'a-hash', 'Hello.', 'approved', 1577836800)`);
+VALUES ('hashed', 'mixes/voyager', 'Reader', 'a-hash', 'Hello.', 'approved', '2020-01-01T00:00:00.000Z')`);
 
 		const [comment] = await createD1CommentStore(createBinding()).listApproved();
 
@@ -258,7 +284,7 @@ VALUES ('hashed', 'mixes/voyager', 'Reader', 'a-hash', 'Hello.', 'approved', 157
 
 	test('drops the IP hash of a decided comment, and keeps it on one still pending', async () => {
 		const insert = database.prepare(
-			`INSERT INTO comments (id, thread, author, body, status, created_at, ip_hash) VALUES (?, 'mixes/voyager', 'Reader', 'Hi.', 'pending', 1, 'visitor')`,
+			`INSERT INTO comments (id, thread, author, body, status, created_at, ip_hash) VALUES (?, 'mixes/voyager', 'Reader', 'Hi.', 'pending', '2020-01-01T00:00:00.000Z', 'visitor')`,
 		);
 
 		for (const id of ['approved', 'rejected', 'spam', 'requeued', 'untouched']) insert.run(id);

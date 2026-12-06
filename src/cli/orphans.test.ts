@@ -7,7 +7,13 @@ import type { CommentModerationStore } from '#store.ts';
 
 import { findOrphanedThreads } from '#cli/orphans.ts';
 
-const comment = { author: 'Reader', body: 'Hello.', createdAt: 0, id: 'id', isOwner: false };
+const comment = {
+	author: 'Reader',
+	body: 'Hello.',
+	createdAt: '2020-01-01T00:00:00.000Z',
+	id: 'id',
+	isOwner: false,
+};
 
 test('reports threads the registry does not hold, leaving out closed pages and ignored keys', async () => {
 	const registryFile = path.join(await mkdtemp(path.join(tmpdir(), 'orphans-')), 'registry.json');
@@ -16,7 +22,7 @@ test('reports threads the registry does not hold, leaving out closed pages and i
 	await writeFile(
 		registryFile,
 		JSON.stringify({
-			'posts/closed': { closesAt: 0, path: '/closed/' },
+			'posts/closed': { closesAt: '1970-01-01T00:00:00.000Z', path: '/closed/' },
 			'posts/open': { path: '/open/' },
 		}),
 	);

@@ -21,7 +21,7 @@ function pendingOn(thread: string, authorEmail?: string): StoredComment {
 	return {
 		author: 'Reader',
 		body: 'A comment.',
-		createdAt: 1,
+		createdAt: '2020-01-01T00:00:00.000Z',
 		id: 'pending',
 		isOwner: false,
 		source: 'web',
@@ -37,7 +37,7 @@ function createStore(
 	const comments: Array<StoredComment> = rows.map(({ email, id, status = 'pending' }, index) => ({
 		author: 'Reader',
 		body: 'A comment.',
-		createdAt: index,
+		createdAt: new Date(index * 1000).toISOString(),
 		id,
 		isOwner: false,
 		source: 'web',

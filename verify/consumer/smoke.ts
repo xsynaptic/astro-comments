@@ -248,7 +248,7 @@ check(
 		'DB',
 		'--local',
 		'--command',
-		`INSERT INTO comments (id, thread, author, author_email, body, created_at) VALUES ('mine', 'posts/hello', 'Owner', '${owner}', 'From the site.', 1), ('theirs', 'posts/gone', 'Reader', NULL, 'From a reader.', 2), ('junk', 'posts/hello', 'Bot', NULL, 'Buy now.', 3);`,
+		`INSERT INTO comments (id, thread, author, author_email, body, created_at) VALUES ('mine', 'posts/hello', 'Owner', '${owner}', 'From the site.', '2020-01-01T00:00:01.000Z'), ('theirs', 'posts/gone', 'Reader', NULL, 'From a reader.', '2020-01-01T00:00:02.000Z'), ('junk', 'posts/hello', 'Bot', NULL, 'Buy now.', '2020-01-01T00:00:03.000Z');`,
 	]),
 	isSuccessful,
 );

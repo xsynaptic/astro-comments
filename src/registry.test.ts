@@ -12,13 +12,13 @@ describe('the thread resolver', () => {
 		const load = vi.fn(() =>
 			Promise.resolve({
 				'mixes/old-slug': { path: '/mixes/voyager/' },
-				'mixes/voyager': { closesAt: 1_800_000_000, path: '/mixes/voyager/' },
+				'mixes/voyager': { closesAt: '2027-01-15T08:00:00.000Z', path: '/mixes/voyager/' },
 			}),
 		);
 		const resolve = createThreadResolver(load);
 
 		await expect(resolve('mixes/voyager')).resolves.toEqual({
-			closesAt: 1_800_000_000,
+			closesAt: '2027-01-15T08:00:00.000Z',
 			path: '/mixes/voyager/',
 		});
 		await expect(resolve('mixes/old-slug')).resolves.toEqual({ path: '/mixes/voyager/' });
@@ -66,7 +66,7 @@ describe('buildThreadRegistry', () => {
 	test("registers each former key under its page's path, closing time and owners", () => {
 		const registry = buildThreadRegistry([
 			{
-				closesAt: 0,
+				closesAt: '1970-01-01T00:00:00.000Z',
 				formerKeys: ['mixes/old-slug'],
 				key: 'mixes/voyager',
 				owners: ['soren'],
@@ -76,8 +76,16 @@ describe('buildThreadRegistry', () => {
 		]);
 
 		expect(registry).toEqual({
-			'mixes/old-slug': { closesAt: 0, owners: ['soren'], path: '/mixes/voyager/' },
-			'mixes/voyager': { closesAt: 0, owners: ['soren'], path: '/mixes/voyager/' },
+			'mixes/old-slug': {
+				closesAt: '1970-01-01T00:00:00.000Z',
+				owners: ['soren'],
+				path: '/mixes/voyager/',
+			},
+			'mixes/voyager': {
+				closesAt: '1970-01-01T00:00:00.000Z',
+				owners: ['soren'],
+				path: '/mixes/voyager/',
+			},
 			'posts/hello': { path: '/hello/' },
 		});
 		expect(threadRegistrySchema.parse(registry)).toEqual(registry);
@@ -93,7 +101,12 @@ describe('buildThreadRegistry', () => {
 		expect(() =>
 			buildThreadRegistry([
 				{ key: 'posts/hello', path: '/hello/' },
-				{ closesAt: 0, formerKeys: ['posts/hello'], key: 'posts/hi', path: '/hello/' },
+				{
+					closesAt: '1970-01-01T00:00:00.000Z',
+					formerKeys: ['posts/hello'],
+					key: 'posts/hi',
+					path: '/hello/',
+				},
 			]),
 		).toThrow('resolves to both');
 		expect(() =>
@@ -109,8 +122,8 @@ describe('buildThreadRegistry', () => {
 });
 
 describe('isThreadOpen', () => {
-	test('reads `closesAt` as epoch seconds, closed from that second on', () => {
-		const page = { closesAt: 1_800_000_000, path: '/mixes/voyager/' };
+	test('reads `closesAt` as an instant, closed from that millisecond on', () => {
+		const page = { closesAt: '2027-01-15T08:00:00.000Z', path: '/mixes/voyager/' };
 
 		expect(isThreadOpen(page, 1_799_999_999_999)).toBe(true);
 		expect(isThreadOpen(page, 1_800_000_000_000)).toBe(false);

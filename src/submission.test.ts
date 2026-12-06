@@ -23,7 +23,7 @@ interface Harness {
 
 interface HarnessOptions {
 	approvedParents?: Array<[thread: string, parentId: string]>;
-	closesAt?: number;
+	closesAt?: string;
 	ipSalt?: string;
 	isChallengePassing?: boolean;
 	messages?: Partial<CommentMessages>;
@@ -399,7 +399,7 @@ describe('handleCommentSubmission', () => {
 			{
 				author: 'Reader',
 				body: 'A comment worth keeping.',
-				createdAt: Math.floor(Date.now() / 1000),
+				createdAt: new Date().toISOString(),
 				id: expect.stringMatching(/^[a-z2-7]{10}$/) as unknown,
 				ipHash: saltedIpHash,
 				thread: 'mixes/voyager',
@@ -470,14 +470,14 @@ describe('handleCommentSubmission', () => {
 	});
 
 	test('takes comments until the thread closes, then refuses them before the challenge', async () => {
-		const closesAt = Math.floor(Date.now() / 1000) + 60;
+		const closesAt = new Date(Date.now() + 60_000).toISOString();
 		const { config, inserted, verified } = createHarness({ closesAt });
 
 		const open = await handleCommentSubmission(makeRequest(), config);
 
 		expect(open.status).toBe(201);
 
-		vi.setSystemTime(closesAt * 1000);
+		vi.setSystemTime(Date.parse(closesAt));
 
 		const closed = await handleCommentSubmission(makeRequest(), config);
 

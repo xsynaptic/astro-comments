@@ -21,7 +21,6 @@ Add to this file only what an agent can't infer from the code and config.
 
 - Until 1.0, `migrations/0000-initial.sql` is the table's one definition and changes in place; the package keeps no record of the table settling
 - From 1.0, files under `migrations/` freeze, since sites copy them into their own history; a table change then ships as a new numbered file, expand then contract
-- `astro-comments schema` heads what it writes with `-- @xsynaptic/astro-comments <migration>`, so a later version can tell which package migrations a site already holds; the writer for steps after `0000-initial` arrives with the first one
 
 ## Published custom elements
 

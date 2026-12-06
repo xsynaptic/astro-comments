@@ -2,10 +2,9 @@ import { z } from 'zod';
 
 import { threadKeyPattern } from '#schemas.ts';
 
-// `closesAt` is in epoch seconds, as `createdAt` is; a page without it stays open
 // `owners` holds ids from the config's `owners`, never emails, since the file is a public asset
 const threadPageSchema = z.object({
-	closesAt: z.number().int().optional(),
+	closesAt: z.iso.datetime({ precision: 3 }).optional(),
 	owners: z.array(z.string()).optional(),
 	path: z.string(),
 });
@@ -18,10 +17,10 @@ export type ThreadRegistry = z.infer<typeof threadRegistrySchema>;
 
 export type ThreadResolver = (thread: string) => Promise<ThreadPage | undefined>;
 
-// `closesAt: 0` registers a page that keeps its comments but takes no more, so the orphans report leaves it out
+// A `closesAt` in the past registers a page that keeps its comments but takes no more, so the orphans report leaves it out
 // Without `owners` every owner in the config counts on the page; an empty list counts none
 export interface ThreadEntry {
-	closesAt?: number;
+	closesAt?: string;
 	formerKeys?: Array<string>;
 	key: string;
 	owners?: Array<string>;
@@ -96,5 +95,5 @@ export function createThreadResolver(
 
 // The build reads this to leave out a closed page's form; the handler refuses a closed thread either way
 export function isThreadOpen(page: ThreadPage, now = Date.now()): boolean {
-	return page.closesAt === undefined || now < page.closesAt * 1000;
+	return page.closesAt === undefined || now < Date.parse(page.closesAt);
 }
