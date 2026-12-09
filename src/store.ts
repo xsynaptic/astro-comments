@@ -8,6 +8,8 @@ export const commentStatuses = ['approved', 'pending', 'rejected', 'spam'] as co
 
 export type CommentStatus = (typeof commentStatuses)[number];
 
+export type CommentDecision = Exclude<CommentStatus, 'pending'>;
+
 export interface CommentStore {
 	// Every status counts
 	countRecentComments: (ipHash: string, since: string) => Promise<number>;
@@ -16,12 +18,16 @@ export interface CommentStore {
 }
 
 export interface CommentModerationStore {
+	// Pending comments only, so a decision is one-way; a comment's status and Owner mark land in the same write
+	decide: (
+		ids: ReadonlyArray<string>,
+		decision: CommentDecision,
+		options?: { isOwner?: boolean },
+	) => Promise<Array<string>>;
 	deleteComment: (id: string) => Promise<StoredComment | undefined>;
 	getComment: (id: string) => Promise<StoredComment | undefined>;
 	listApproved: () => Promise<Array<ApprovedComment>>;
 	listPending: () => Promise<Array<StoredComment>>;
-	setOwner: (ids: Array<string>, isOwner: boolean) => Promise<number>;
-	setStatus: (ids: Array<string>, status: CommentStatus) => Promise<number>;
 }
 
 export interface CommentStoreContext {

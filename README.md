@@ -12,8 +12,8 @@ pnpm add @xsynaptic/astro-comments
 | --- | --- | --- |
 | `.` | Handler, schemas, messages, store interfaces | Server |
 | `./cloudflare` | D1 store, Turnstile siteverify | Server |
-| `./cloudflare/node` | `d1HttpStore`, `miniflareD1File`, a D1 binding over `node:sqlite` for tests | Node |
-| `./sqlite` | `sqliteFileStore`, the CLI's store for a SQLite file | Node |
+| `./cloudflare/node` | `d1HttpStore`, `miniflareD1File`, `D1UnavailableError` | Node |
+| `./sqlite` | `createSqliteCommentStore` over a `node:sqlite` database, for a handler or a test; `sqliteFileStore`, the CLI's store for a SQLite file | Node |
 | `./snapshot`, `./cli`, `./config` | Snapshot read and write, `pullComments` and the moderation queue, `defineCommentsConfig` and the store adapter types | Node |
 | `./render` | `createCommentCatalog`, `buildThread`, `renderCommentBody`, `toAuthorHref` | Build |
 | `./import` | WordPress body and row conversion | Node |
@@ -51,7 +51,7 @@ export default defineCommentsConfig({
 });
 ```
 
-A store opens only when a command names it, and each writes its own snapshot, `approved-<name>.json`. Any object whose `open()` resolves to an `AsyncDisposable` `CommentModerationStore` can be a store.
+A store opens only when a command names it, and each writes its own snapshot, `approved-<name>.json`. Any object whose `open()` resolves to an `AsyncDisposable` `CommentModerationStore` can be a store. Its `decide` must touch pending comments only and answer the ids it decided, since moderation relies on a decision being one-way.
 
 `miniflareD1File` locates the SQLite file that wrangler, cf and Cloudflare's Vite plugin keep for a local D1. `persistTo` is the tool's persist root, relative to the config; `databaseId` is the id wrangler keys it by, `preview_database_id` when set. A cf site can pass `cloudflare.bindings.DB.id` from its own `cloudflare.config.ts`. The layout is miniflare's, not a published API, and is verified against wrangler 4.171 and cf 1.0.0.
 

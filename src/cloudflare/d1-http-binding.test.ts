@@ -54,6 +54,16 @@ describe('the D1 HTTP binding', () => {
 		await expect(statement.first()).resolves.toBeNull();
 	});
 
+	test('refuses an answer with no rows array rather than reading it as no rows', async () => {
+		stubQuery(answer({ meta: { changes: 1 } }));
+
+		const statement = binding.prepare(`UPDATE comments SET status = ? RETURNING id`).bind('spam');
+
+		await expect(statement.all()).rejects.toThrow('D1 answered a row query with no rows');
+		await expect(statement.first()).rejects.toThrow('D1 answered a row query with no rows');
+		await expect(statement.run()).resolves.toEqual({ meta: { changes: 1 } });
+	});
+
 	test("throws D1's own message when it refuses the query", async () => {
 		stubQuery({ errors: [{ code: 7500, message: 'no such table: comment' }], success: false }, 400);
 

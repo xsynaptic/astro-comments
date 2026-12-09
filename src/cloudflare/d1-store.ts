@@ -17,7 +17,7 @@ export interface D1Statement {
 	run: () => Promise<{ meta: { changes: number } }>;
 }
 
-// D1 caps a statement at 100 bound parameters, and the new value takes one
+// D1 caps a statement at 100 bound parameters, and the decision takes one
 const maximumIdsPerUpdate = 99;
 
 const storedColumns =
@@ -41,6 +41,11 @@ const selectPending = `SELECT ${storedColumns} FROM comments WHERE status = 'pen
 
 const selectComment = `SELECT ${storedColumns} FROM comments WHERE id = ?`;
 
+// Only the rate limit reads the IP hash, and only within its window, so a decided comment drops it
+const decideOnly = 'status = ?, ip_hash = NULL';
+
+const decideAsOwner = `${decideOnly}, is_owner = 1`;
+
 const deletionStatement = `DELETE FROM comments WHERE id = ? RETURNING ${storedColumns}`;
 
 const fieldsByColumn: Record<string, string> = {
@@ -54,6 +59,8 @@ const fieldsByColumn: Record<string, string> = {
 
 const countRowSchema = z.object({ total: z.number() });
 
+const idRowSchema = z.object({ id: z.string() });
+
 const parentRowSchema = z.object({ thread: z.string() });
 
 export function createD1CommentStore(database: D1Binding): CommentModerationStore & CommentStore {
@@ -62,6 +69,25 @@ export function createD1CommentStore(database: D1Binding): CommentModerationStor
 			const row = await database.prepare(countRecent).bind(since, ipHash).first();
 
 			return countRowSchema.parse(row).total;
+		},
+		async decide(ids, decision, { isOwner = false } = {}) {
+			const assignment = isOwner ? decideAsOwner : decideOnly;
+			const decided: Array<string> = [];
+
+			for (let start = 0; start < ids.length; start += maximumIdsPerUpdate) {
+				const batch = ids.slice(start, start + maximumIdsPerUpdate);
+				const placeholders = batch.map(() => '?').join(', ');
+				const { results } = await database
+					.prepare(
+						`UPDATE comments SET ${assignment} WHERE status = 'pending' AND id IN (${placeholders}) RETURNING id`,
+					)
+					.bind(decision, ...batch)
+					.all();
+
+				for (const row of results) decided.push(idRowSchema.parse(row).id);
+			}
+
+			return decided;
 		},
 		async deleteComment(id) {
 			return toStoredComment(await database.prepare(deletionStatement).bind(id).first());
@@ -90,38 +116,7 @@ export function createD1CommentStore(database: D1Binding): CommentModerationStor
 
 			return results.map((row) => toStoredComment(row)).filter((row) => row !== undefined);
 		},
-		setOwner: (ids, isOwner) => updateInBatches(database, ids, ['is_owner = ?', isOwner ? 1 : 0]),
-		// Only the rate limit reads the IP hash, and only within its window, so a decided comment drops it
-		setStatus: (ids, status) =>
-			updateInBatches(database, ids, [
-				status === 'pending' ? 'status = ?' : 'status = ?, ip_hash = NULL',
-				status,
-			]),
 	};
-}
-
-async function updateInBatches(
-	database: D1Binding,
-	ids: Array<string>,
-	[assignment, value]: [
-		'is_owner = ?' | 'status = ?' | 'status = ?, ip_hash = NULL',
-		number | string,
-	],
-): Promise<number> {
-	let changes = 0;
-
-	for (let start = 0; start < ids.length; start += maximumIdsPerUpdate) {
-		const batch = ids.slice(start, start + maximumIdsPerUpdate);
-		const placeholders = batch.map(() => '?').join(', ');
-		const result = await database
-			.prepare(`UPDATE comments SET ${assignment} WHERE id IN (${placeholders})`)
-			.bind(value, ...batch)
-			.run();
-
-		changes += result.meta.changes;
-	}
-
-	return changes;
 }
 
 function toInsertValues(comment: NewComment): Array<null | number | string> {

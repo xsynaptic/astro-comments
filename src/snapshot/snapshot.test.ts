@@ -4,13 +4,13 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import type { ApprovedComment } from '#schemas.ts';
-import type { CommentModerationStore } from '#store.ts';
 
 import {
 	readApprovedComments,
 	readCommentsSnapshot,
 	writeCommentsSnapshot,
 } from '#snapshot/snapshot.ts';
+import { createMemoryStore } from '#testing/memory-store.ts';
 
 let directory: string;
 
@@ -33,15 +33,8 @@ function approved(id: string, thread: string): ApprovedComment {
 	};
 }
 
-function storeOf(rows: Array<ApprovedComment>): CommentModerationStore {
-	return {
-		deleteComment: () => Promise.resolve(undefined),
-		getComment: () => Promise.resolve(undefined),
-		listApproved: () => Promise.resolve(rows),
-		listPending: () => Promise.resolve([]),
-		setOwner: () => Promise.resolve(0),
-		setStatus: () => Promise.resolve(0),
-	};
+function storeOf(rows: Array<ApprovedComment>) {
+	return createMemoryStore(rows.map((row) => ({ ...row, status: 'approved' })));
 }
 
 test('writes what a build reads back, into a directory it creates, leaving no temporary file', async () => {

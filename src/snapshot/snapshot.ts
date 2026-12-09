@@ -71,7 +71,7 @@ export async function readCommentsSnapshot(location: SnapshotLocation): Promise<
 }
 
 export async function writeCommentsSnapshot(
-	store: CommentModerationStore,
+	store: Pick<CommentModerationStore, 'listApproved' | 'listPending'>,
 	location: SnapshotLocation,
 	{ publishEmailHash = false }: SnapshotOptions = {},
 ): Promise<SnapshotTally> {

@@ -4,8 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 import type { CommentStoreAdapter } from '#store.ts';
 
-import { createSqliteD1Binding } from '#cloudflare/d1-sqlite-binding.ts';
-import { createD1CommentStore } from '#cloudflare/d1-store.ts';
+import { createSqliteCommentStore } from '#sqlite/sqlite-comment-store.ts';
 
 // A dev server running on the same file can hold its write lock for a moment
 const busyTimeoutMilliseconds = 5000;
@@ -24,7 +23,7 @@ export function sqliteFileStore(file: string): CommentStoreAdapter {
 				}
 
 				return {
-					...createD1CommentStore(createSqliteD1Binding(database)),
+					...createSqliteCommentStore(database),
 					[Symbol.asyncDispose]: () => {
 						database.close();
 

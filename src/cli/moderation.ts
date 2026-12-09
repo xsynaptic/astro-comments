@@ -1,15 +1,13 @@
 import type { ThreadResolver } from '#registry.ts';
-import type { CommentModerationStore, CommentStatus, StoredComment } from '#store.ts';
+import type { CommentDecision, CommentModerationStore, StoredComment } from '#store.ts';
 
 import { normalizeEmail } from '#comment-text.ts';
-
-export type Decision = Exclude<CommentStatus, 'pending'>;
 
 export const decisionColours = {
 	approved: 'green',
 	rejected: 'red',
 	spam: 'magenta',
-} as const satisfies Record<Decision, string>;
+} as const satisfies Record<CommentDecision, string>;
 
 export interface DecisionReport {
 	decided: Array<{ id: string; isOwner: boolean }>;
@@ -53,16 +51,6 @@ export function createOwnerCheck(
 	};
 }
 
-export async function applyDecision(
-	store: CommentModerationStore,
-	{ decision, id, isOwner }: { decision: Decision; id: string; isOwner: boolean },
-): Promise<void> {
-	// Owner first, so a failure between the writes leaves the comment unpublished rather than unbadged
-	if (isOwner) await store.setOwner([id], true);
-
-	await store.setStatus([id], decision);
-}
-
 // Naming an id is an explicit decision, so an owner candidate approved here becomes the Owner
 export async function decideComments(
 	store: CommentModerationStore,
@@ -70,7 +58,7 @@ export async function decideComments(
 		decision,
 		ids,
 		isOwnerCandidate,
-	}: { decision: Decision; ids: ReadonlyArray<string>; isOwnerCandidate: OwnerCheck },
+	}: { decision: CommentDecision; ids: ReadonlyArray<string>; isOwnerCandidate: OwnerCheck },
 ): Promise<DecisionReport> {
 	const report: DecisionReport = { decided: [], refused: [] };
 	const uniqueIds = new Set(ids);
@@ -83,15 +71,19 @@ export async function decideComments(
 			continue;
 		}
 
-		// One-way, as the queue is
 		if (comment.status !== 'pending') {
 			report.refused.push({ id, reason: `already ${comment.status}` });
 			continue;
 		}
 
 		const isOwner = decision === 'approved' && (await isOwnerCandidate(comment));
+		const [decided] = await store.decide([id], decision, { isOwner });
 
-		await applyDecision(store, { decision, id, isOwner });
+		if (decided === undefined) {
+			report.refused.push({ id, reason: 'decided elsewhere meanwhile' });
+			continue;
+		}
+
 		report.decided.push({ id, isOwner });
 	}
 

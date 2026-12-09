@@ -1,5 +1,4 @@
-import { createD1CommentStore } from '@xsynaptic/astro-comments/cloudflare';
-import { createSqliteD1Binding } from '@xsynaptic/astro-comments/cloudflare/node';
+import { createSqliteCommentStore } from '@xsynaptic/astro-comments/sqlite';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
@@ -36,4 +35,4 @@ database
 	)
 	.run(playgroundThread, approvedParentId);
 
-export const commentStore = createD1CommentStore(createSqliteD1Binding(database));
+export const commentStore = createSqliteCommentStore(database);

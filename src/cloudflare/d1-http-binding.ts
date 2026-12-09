@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import type { D1Binding, D1Statement } from '#cloudflare/d1-store.ts';
 
-export interface D1HttpOptions {
+interface D1HttpOptions {
 	accountId: string;
 	apiToken: string;
 	databaseId: string;
@@ -66,16 +66,12 @@ export function createD1HttpBinding({ accountId, apiToken, databaseId }: D1HttpO
 	function statement(sql: string, values: Array<null | number | string> = []): D1Statement {
 		return {
 			async all() {
-				const { results = [] } = await query(sql, values);
-
-				return { results };
+				return { results: toRows(await query(sql, values)) };
 			},
 			bind: (...bound) => statement(sql, bound),
 			async first() {
-				const { results = [] } = await query(sql, values);
-
 				// eslint-disable-next-line unicorn/no-null -- D1's `first()` answers `null` for no row
-				return results[0] ?? null;
+				return toRows(await query(sql, values))[0] ?? null;
 			},
 			async run() {
 				const { meta } = await query(sql, values);
@@ -94,6 +90,13 @@ async function readJson(response: Response): Promise<unknown> {
 	} catch {
 		return undefined;
 	}
+}
+
+// A missing rows array would read as no rows, so a write answering through `RETURNING` would seem to change nothing
+function toRows({ results }: z.infer<typeof queryResultSchema>): Array<unknown> {
+	if (results === undefined) throw new Error('D1 answered a row query with no rows');
+
+	return results;
 }
 
 function toParameter(value: null | number | string): string {

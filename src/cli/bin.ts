@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseArgs, styleText } from 'node:util';
 
 import type { CommentsConfig } from '#cli/define-config.ts';
-import type { Decision } from '#cli/moderation.ts';
+import type { CommentDecision } from '#store.ts';
 
 import {
 	decideByIds,
@@ -44,7 +44,7 @@ const decisionCommands = {
 	approve: 'approved',
 	reject: 'rejected',
 	spam: 'spam',
-} as const satisfies Record<string, Decision>;
+} as const satisfies Record<string, CommentDecision>;
 
 try {
 	await run();

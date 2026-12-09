@@ -1,7 +1,5 @@
-import type { Decision, OwnerCheck } from '#cli/moderation.ts';
-import type { CommentModerationStore, StoredComment } from '#store.ts';
-
-import { applyDecision } from '#cli/moderation.ts';
+import type { OwnerCheck } from '#cli/moderation.ts';
+import type { CommentDecision, CommentModerationStore, StoredComment } from '#store.ts';
 
 export interface ModerationTally {
 	approved: number;
@@ -16,8 +14,9 @@ export type ModerationKey = ModerationChoice['key'];
 
 export type ModerationOutcome =
 	| { count: number; kind: 'approvedAll' }
-	| { decision: Decision; kind: 'decided' }
-	| { kind: 'empty' };
+	| { decision: CommentDecision; kind: 'decided' }
+	| { kind: 'empty' }
+	| { kind: 'missed' };
 
 export interface ModerationPrompt {
 	choose: (
@@ -39,7 +38,7 @@ const choices = [
 	{ key: 'n', label: 'skip' },
 	{ key: 'A', label: 'approve all' },
 	{ key: 'q', label: 'quit' },
-] as const satisfies ReadonlyArray<{ key: string; label: string; status?: Decision }>;
+] as const satisfies ReadonlyArray<{ key: string; label: string; status?: CommentDecision }>;
 
 export async function runModerationQueue(
 	store: CommentModerationStore,
@@ -75,13 +74,14 @@ export async function runModerationQueue(
 			const remaining = pending.slice(index);
 			const approvable = remaining.filter((candidate) => !candidateIds.has(candidate.id));
 
-			await store.setStatus(
+			const decided = await store.decide(
 				approvable.map((candidate) => candidate.id),
 				'approved',
 			);
-			tally.approved += approvable.length;
-			tally.skipped += remaining.length - approvable.length;
-			prompt.report({ count: approvable.length, kind: 'approvedAll' });
+
+			tally.approved += decided.length;
+			tally.skipped += remaining.length - decided.length;
+			prompt.report({ count: decided.length, kind: 'approvedAll' });
 			break;
 		}
 
@@ -90,11 +90,16 @@ export async function runModerationQueue(
 			continue;
 		}
 
-		await applyDecision(store, {
-			decision: choice.status,
-			id: comment.id,
+		const [decided] = await store.decide([comment.id], choice.status, {
 			isOwner: isCandidate && choice.status === 'approved',
 		});
+
+		if (decided === undefined) {
+			tally.skipped += 1;
+			prompt.report({ kind: 'missed' });
+			continue;
+		}
+
 		tally[choice.status] += 1;
 		prompt.report({ decision: choice.status, kind: 'decided' });
 	}

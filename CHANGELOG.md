@@ -1,5 +1,11 @@
 # @xsynaptic/astro-comments
 
+## 0.10.0
+
+### Minor Changes
+
+- `CommentModerationStore` trades `setOwner` and `setStatus` for `decide(ids, decision, { isOwner })`, which decides pending comments only, setting a comment's status and Owner mark in the same write, and answers the ids it decided; `CommentDecision` is exported. `./sqlite` gains `createSqliteCommentStore(database)`, and `createSqliteD1Binding`, `createD1HttpBinding` and `D1HttpOptions` leave `./cloudflare/node`. `writeCommentsSnapshot` takes any object with `listApproved` and `listPending`
+
 ## 0.9.0
 
 ### Minor Changes

@@ -50,9 +50,22 @@ export function createTerminalPrompt(): ModerationPrompt {
 					console.log(styleText('green', '✓ Nothing pending'));
 					break;
 				}
+				case 'missed': {
+					console.log(styleText('yellow', '  ✗ decided elsewhere meanwhile'));
+					break;
+				}
 			}
 		},
 	};
+}
+
+export async function isDeletionConfirmed(comment: StoredComment): Promise<boolean> {
+	printComment(comment, styleText('dim', comment.status));
+	console.log(
+		`  ${styleText(['red', 'bold'], 'Delete permanently?')}  ${styleText('dim', 'y / n')}`,
+	);
+
+	return (await readKey(['y', 'n'])) === 'y';
 }
 
 export function printComment(stored: StoredComment, marker: string): void {
@@ -93,9 +106,7 @@ function printLegend(choices: ReadonlyArray<{ key: string; label: string }>): vo
 }
 
 // Resolves undefined on ctrl-c, which every caller reads as quit
-export async function readKey<Key extends string>(
-	keys: ReadonlyArray<Key>,
-): Promise<Key | undefined> {
+async function readKey<Key extends string>(keys: ReadonlyArray<Key>): Promise<Key | undefined> {
 	const { stdin } = process;
 
 	if (!stdin.isTTY) throw new Error('This prompt needs an interactive terminal');

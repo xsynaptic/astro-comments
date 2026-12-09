@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 
 import type { ModerationKey, ModerationOutcome, ModerationPrompt } from '#cli/moderation-queue.ts';
-import type { CommentModerationStore, StoredComment } from '#store.ts';
+import type { SeedComment } from '#testing/memory-store.ts';
 
 import { runModerationQueue } from '#cli/moderation-queue.ts';
 import { createOwnerCheck } from '#cli/moderation.ts';
 import { createThreadResolver } from '#registry.ts';
+import { createMemoryStore } from '#testing/memory-store.ts';
 
 const owner = 'owner@example.test';
 
@@ -14,10 +15,10 @@ const isOwnerCandidate = createOwnerCheck(
 	createThreadResolver(() => Promise.resolve({ 'mixes/voyager': { path: '/mixes/voyager/' } })),
 );
 
-let comments: Array<StoredComment>;
+let store = createMemoryStore();
 
 beforeEach(() => {
-	comments = [];
+	store = createMemoryStore();
 });
 
 function scripted(keys: Array<ModerationKey>): ModerationPrompt & {
@@ -42,44 +43,15 @@ function scripted(keys: Array<ModerationKey>): ModerationPrompt & {
 }
 
 function moderate(prompt: ModerationPrompt) {
-	return runModerationQueue(createStore(), { isOwnerCandidate, prompt });
+	return runModerationQueue(store, { isOwnerCandidate, prompt });
 }
 
-function seed(rows: Array<{ email?: string; id: string }>): void {
-	comments = rows.map(({ email, id }, index) => ({
-		author: 'Reader',
-		body: 'A comment.',
-		createdAt: new Date(index * 1000).toISOString(),
-		id,
-		isOwner: false,
-		source: 'web',
-		status: 'pending',
-		thread: 'mixes/voyager',
-		...(email === undefined ? undefined : { authorEmail: email }),
-	}));
+function seed(rows: Array<SeedComment>): void {
+	store = createMemoryStore(rows);
 }
 
-function update(ids: Array<string>, change: Partial<StoredComment>): Promise<number> {
-	const matched = comments.filter((comment) => ids.includes(comment.id));
-
-	for (const comment of matched) Object.assign(comment, change);
-
-	return Promise.resolve(matched.length);
-}
-
-function createStore(): CommentModerationStore {
-	return {
-		deleteComment: () => Promise.resolve(undefined),
-		getComment: () => Promise.resolve(undefined),
-		listApproved: () => Promise.resolve([]),
-		listPending: () => Promise.resolve(comments.filter((comment) => comment.status === 'pending')),
-		setOwner: (ids, isOwner) => update(ids, { isOwner }),
-		setStatus: (ids, status) => update(ids, { status }),
-	};
-}
-
-function stateOf(id: string) {
-	const comment = comments.find((candidate) => candidate.id === id);
+async function stateOf(id: string) {
+	const comment = await store.getComment(id);
 
 	return { isOwner: comment?.isOwner, status: comment?.status };
 }
@@ -87,30 +59,30 @@ function stateOf(id: string) {
 describe('the moderation queue', () => {
 	test("marks an approved comment as the Owner's only when its email is an owner's", async () => {
 		seed([
-			{ email: ' Owner@Example.test ', id: 'mine' },
-			{ email: 'reader@example.test', id: 'theirs' },
+			{ authorEmail: ' Owner@Example.test ', id: 'mine' },
+			{ authorEmail: 'reader@example.test', id: 'theirs' },
 		]);
 		await moderate(scripted(['a', 'a']));
 
-		expect(stateOf('mine')).toEqual({ isOwner: true, status: 'approved' });
-		expect(stateOf('theirs')).toEqual({ isOwner: false, status: 'approved' });
+		expect(await stateOf('mine')).toEqual({ isOwner: true, status: 'approved' });
+		expect(await stateOf('theirs')).toEqual({ isOwner: false, status: 'approved' });
 	});
 
 	test("never marks a rejected owner-email comment as the Owner's", async () => {
-		seed([{ email: owner, id: 'impostor' }]);
+		seed([{ authorEmail: owner, id: 'impostor' }]);
 		await moderate(scripted(['r']));
 
-		expect(stateOf('impostor')).toEqual({ isOwner: false, status: 'rejected' });
+		expect(await stateOf('impostor')).toEqual({ isOwner: false, status: 'rejected' });
 	});
 
 	test('leaves owner candidates pending when approving all', async () => {
-		seed([{ id: 'first' }, { email: owner, id: 'candidate' }, { id: 'last' }]);
+		seed([{ id: 'first' }, { authorEmail: owner, id: 'candidate' }, { id: 'last' }]);
 		const prompt = scripted(['A']);
 		const tally = await moderate(prompt);
 
-		expect(stateOf('first').status).toBe('approved');
-		expect(stateOf('last').status).toBe('approved');
-		expect(stateOf('candidate')).toEqual({ isOwner: false, status: 'pending' });
+		expect(await stateOf('first')).toMatchObject({ status: 'approved' });
+		expect(await stateOf('last')).toMatchObject({ status: 'approved' });
+		expect(await stateOf('candidate')).toEqual({ isOwner: false, status: 'pending' });
 		expect(tally).toEqual({ approved: 2, rejected: 0, skipped: 1, spam: 0 });
 		expect(prompt.outcomes).toEqual([{ count: 2, kind: 'approvedAll' }]);
 	});
@@ -129,9 +101,26 @@ describe('the moderation queue', () => {
 
 		const tally = await moderate(scripted(['s', 'q']));
 
-		expect(stateOf('first').status).toBe('spam');
-		expect(stateOf('second').status).toBe('pending');
+		expect(await stateOf('first')).toMatchObject({ status: 'spam' });
+		expect(await stateOf('second')).toMatchObject({ status: 'pending' });
 		expect(tally).toEqual({ approved: 0, rejected: 0, skipped: 0, spam: 1 });
+	});
+
+	test('counts a comment decided elsewhere while on screen as skipped, and says so', async () => {
+		seed([{ id: 'contested' }]);
+
+		const prompt = scripted(['a']);
+		const { choose } = prompt;
+
+		prompt.choose = async (comment, context) => {
+			await store.decide([comment.id], 'spam');
+
+			return choose(comment, context);
+		};
+
+		expect(await moderate(prompt)).toEqual({ approved: 0, rejected: 0, skipped: 1, spam: 0 });
+		expect(prompt.outcomes).toEqual([{ kind: 'missed' }]);
+		expect(await stateOf('contested')).toMatchObject({ status: 'spam' });
 	});
 
 	test('reports an empty queue', async () => {

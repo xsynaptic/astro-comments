@@ -17,6 +17,7 @@ export { approvedCommentSchema } from '#schemas.ts';
 export type { ApprovedComment } from '#schemas.ts';
 export { commentStatuses } from '#store.ts';
 export type {
+	CommentDecision,
 	CommentModerationStore,
 	CommentStatus,
 	CommentStore,

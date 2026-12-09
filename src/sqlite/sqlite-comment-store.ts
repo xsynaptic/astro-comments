@@ -2,7 +2,18 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import type { D1Binding, D1Statement } from '#cloudflare/d1-store.ts';
+import type { CommentModerationStore, CommentStore } from '#store.ts';
 
+import { createD1CommentStore } from '#cloudflare/d1-store.ts';
+
+// The store speaks D1's statement API, so SQLite reaches it through a D1 binding of its own
+export function createSqliteCommentStore(
+	database: DatabaseSync,
+): CommentModerationStore & CommentStore {
+	return createD1CommentStore(createSqliteD1Binding(database));
+}
+
+// Exported for the store's own tests, which watch the SQL it prepares
 export function createSqliteD1Binding(database: DatabaseSync): D1Binding {
 	function statement(sql: string, values: Array<null | number | string> = []): D1Statement {
 		const prepared = database.prepare(sql);

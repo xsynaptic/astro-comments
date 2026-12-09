@@ -1,8 +1,8 @@
 import { styleText } from 'node:util';
 
+import type { ThreadRegistry } from '#registry.ts';
 import type { CommentModerationStore } from '#store.ts';
 
-import { readThreadRegistry } from '#cli/registry-file.ts';
 import { toPrintable } from '#cli/terminal.ts';
 
 export interface OrphanedThread {
@@ -13,11 +13,10 @@ export interface OrphanedThread {
 
 // Rejected and spam rows are unrenderable by intent, so they are not orphans
 export async function findOrphanedThreads(
-	store: CommentModerationStore,
-	registryFile: string,
+	store: Pick<CommentModerationStore, 'listApproved' | 'listPending'>,
+	registry: ThreadRegistry,
 	ignoredThreads: ReadonlyArray<string> = [],
 ): Promise<Array<OrphanedThread>> {
-	const registry = await readThreadRegistry(registryFile);
 	const [approved, pending] = await Promise.all([store.listApproved(), store.listPending()]);
 	const ignored = new Set(ignoredThreads);
 	const orphans = new Map<string, OrphanedThread>();

@@ -3,35 +3,25 @@ import { styleText } from 'node:util';
 
 import type { CommentsConfig } from '#cli/define-config.ts';
 import type { ModerationTally } from '#cli/moderation-queue.ts';
-import type { Decision, DecisionReport, OwnerCheck } from '#cli/moderation.ts';
+import type { DecisionReport } from '#cli/moderation.ts';
+import type { ModerationSession } from '#cli/session.ts';
 import type { SnapshotTally } from '#snapshot/snapshot.ts';
-import type { CommentModerationStore, StoredComment } from '#store.ts';
+import type { CommentDecision, StoredComment } from '#store.ts';
 
-import { withCommentStore } from '#cli/config.ts';
 import { runModerationQueue } from '#cli/moderation-queue.ts';
-import { createOwnerCheck, decideComments, decisionColours } from '#cli/moderation.ts';
+import { decideComments, decisionColours } from '#cli/moderation.ts';
 import { findOrphanedThreads, printOrphanedThreads } from '#cli/orphans.ts';
 import { readThreadRegistry } from '#cli/registry-file.ts';
-import { createTerminalPrompt, printComment, readKey } from '#cli/terminal.ts';
-import { createThreadResolver } from '#registry.ts';
-import { writeCommentsSnapshot } from '#snapshot/snapshot.ts';
-
-interface CommandOutcome<Result> {
-	isPublished: boolean;
-	result: Result;
-}
+import { withModerationSession } from '#cli/session.ts';
+import { createTerminalPrompt, isDeletionConfirmed, printComment } from '#cli/terminal.ts';
 
 export function decideByIds(
 	config: CommentsConfig,
 	storeName: string,
-	{ decision, ids }: { decision: Decision; ids: ReadonlyArray<string> },
+	{ decision, ids }: { decision: CommentDecision; ids: ReadonlyArray<string> },
 ): Promise<DecisionReport> {
-	return runPublishingCommand(config, storeName, async (store) => {
-		const report = await decideComments(store, {
-			decision,
-			ids,
-			isOwnerCandidate: createConfigOwnerCheck(config),
-		});
+	return runStoreCommand(config, storeName, async ({ isOwnerCandidate, store }) => {
+		const report = await decideComments(store, { decision, ids, isOwnerCandidate });
 
 		for (const { id, isOwner } of report.decided) {
 			console.log(
@@ -46,7 +36,7 @@ export function decideByIds(
 			console.error(styleText('yellow', `✗ ${id}: ${reason}`));
 		}
 
-		return { isPublished: decision === 'approved' && report.decided.length > 0, result: report };
+		return report;
 	});
 }
 
@@ -59,47 +49,51 @@ export function deleteComment(
 		throw new Error('delete needs --yes without an interactive terminal');
 	}
 
-	return runPublishingCommand(config, storeName, async (store) => {
+	return runStoreCommand(config, storeName, async ({ store }) => {
 		const comment = await store.getComment(id);
 
 		if (!comment) throw new Error(`No comment with id ${id}`);
 
-		if (!isConfirmed && !(await isDeleteConfirmed(comment))) {
+		if (!isConfirmed && !(await isDeletionConfirmed(comment))) {
 			console.log(styleText('dim', 'Kept'));
-			return { isPublished: false, result: undefined };
+			return;
 		}
 
 		const deleted = await store.deleteComment(id);
 
 		console.log(styleText('green', `✓ Deleted ${id}`));
 
-		return { isPublished: deleted?.status === 'approved', result: deleted };
+		return deleted;
 	});
 }
 
-export async function listPendingComments(
+export function listPendingComments(
 	config: CommentsConfig,
 	storeName: string,
 	{ isJson }: { isJson: boolean },
 ): Promise<void> {
-	const isOwnerCandidate = createConfigOwnerCheck(config);
-	const pending = await withCommentStore(config, storeName, (store) => store.listPending());
-	const rows = [];
+	return runStoreCommand(config, storeName, async ({ isOwnerCandidate, store }) => {
+		const pending = await store.listPending();
+		const rows = [];
 
-	for (const comment of pending) {
-		rows.push({ ...comment, isOwnerCandidate: await isOwnerCandidate(comment) });
-	}
+		for (const comment of pending) {
+			rows.push({ ...comment, isOwnerCandidate: await isOwnerCandidate(comment) });
+		}
 
-	if (isJson) {
-		console.log(JSON.stringify(rows));
-		return;
-	}
+		if (isJson) {
+			console.log(JSON.stringify(rows));
+			return;
+		}
 
-	if (rows.length === 0) console.log(styleText('green', '✓ Nothing pending'));
+		if (rows.length === 0) console.log(styleText('green', '✓ Nothing pending'));
 
-	for (const { isOwnerCandidate: isCandidate, ...comment } of rows) {
-		printComment(comment, isCandidate ? styleText('yellow', 'Owner') : styleText('dim', 'pending'));
-	}
+		for (const { isOwnerCandidate: isCandidate, ...comment } of rows) {
+			printComment(
+				comment,
+				isCandidate ? styleText('yellow', 'Owner') : styleText('dim', 'pending'),
+			);
+		}
+	});
 }
 
 export function moderateComments(
@@ -112,11 +106,11 @@ export function moderateComments(
 		);
 	}
 
-	return runPublishingCommand(config, storeName, async (store) => {
+	return runStoreCommand(config, storeName, async ({ isOwnerCandidate, store }) => {
 		console.log(styleText('bold', `Moderation queue · ${storeName}`));
 
 		const tally = await runModerationQueue(store, {
-			isOwnerCandidate: createConfigOwnerCheck(config),
+			isOwnerCandidate,
 			prompt: createTerminalPrompt(),
 		});
 
@@ -127,7 +121,7 @@ export function moderateComments(
 			),
 		);
 
-		return { isPublished: tally.approved > 0, result: tally };
+		return tally;
 	});
 }
 
@@ -136,33 +130,17 @@ export async function printPull(config: CommentsConfig, storeName: string): Prom
 }
 
 export function pullComments(config: CommentsConfig, storeName: string): Promise<SnapshotTally> {
-	return withCommentStore(config, storeName, (store) =>
-		writeConfigSnapshot(config, storeName, store),
-	);
+	return withModerationSession(config, storeName, (session) => session.publish());
 }
 
+// The registry is read before the store opens, so a missing build fails without credentials
 export async function reportOrphans(config: CommentsConfig, storeName: string): Promise<void> {
-	const orphans = await withCommentStore(config, storeName, (store) =>
-		findOrphanedThreads(store, config.threadRegistry, config.ignoredOrphans),
+	const registry = await readThreadRegistry(config.threadRegistry);
+	const orphans = await runStoreCommand(config, storeName, ({ store }) =>
+		findOrphanedThreads(store, registry, config.ignoredOrphans),
 	);
 
 	printOrphanedThreads(orphans);
-}
-
-function createConfigOwnerCheck(config: CommentsConfig): OwnerCheck {
-	return createOwnerCheck(
-		config.owners,
-		createThreadResolver(() => readThreadRegistry(config.threadRegistry)),
-	);
-}
-
-async function isDeleteConfirmed(comment: StoredComment): Promise<boolean> {
-	printComment(comment, styleText('dim', comment.status));
-	console.log(
-		`  ${styleText(['red', 'bold'], 'Delete permanently?')}  ${styleText('dim', 'y / n')}`,
-	);
-
-	return (await readKey(['y', 'n'])) === 'y';
 }
 
 function printPullTally({ approved, filePath, pending }: SnapshotTally): void {
@@ -178,28 +156,10 @@ function printPullTally({ approved, filePath, pending }: SnapshotTally): void {
 	if (pending > 0) console.log(styleText('yellow', `${String(pending)} pending`));
 }
 
-function runPublishingCommand<Result>(
+function runStoreCommand<Result>(
 	config: CommentsConfig,
 	storeName: string,
-	command: (store: CommentModerationStore) => Promise<CommandOutcome<Result>>,
+	command: (session: ModerationSession) => Promise<Result>,
 ): Promise<Result> {
-	return withCommentStore(config, storeName, async (store) => {
-		const { isPublished, result } = await command(store);
-
-		if (isPublished) printPullTally(await writeConfigSnapshot(config, storeName, store));
-
-		return result;
-	});
-}
-
-function writeConfigSnapshot(
-	config: CommentsConfig,
-	storeName: string,
-	store: CommentModerationStore,
-): Promise<SnapshotTally> {
-	return writeCommentsSnapshot(
-		store,
-		{ directory: config.snapshotDirectory, store: storeName },
-		{ publishEmailHash: config.publishEmailHash },
-	);
+	return withModerationSession(config, storeName, command, { onPublished: printPullTally });
 }

@@ -1,9 +1,10 @@
 import { expect, test } from 'vitest';
 
-import type { CommentModerationStore, CommentStatus, StoredComment } from '#store.ts';
+import type { CommentModerationStore, StoredComment } from '#store.ts';
 
 import { createOwnerCheck, decideComments } from '#cli/moderation.ts';
 import { createThreadResolver } from '#registry.ts';
+import { createMemoryStore } from '#testing/memory-store.ts';
 
 const owner = 'owner@example.test';
 
@@ -31,44 +32,22 @@ function pendingOn(thread: string, authorEmail?: string): StoredComment {
 	};
 }
 
-function createStore(
-	rows: Array<{ email?: string; id: string; status?: CommentStatus }>,
-): CommentModerationStore & { comments: Array<StoredComment> } {
-	const comments: Array<StoredComment> = rows.map(({ email, id, status = 'pending' }, index) => ({
-		author: 'Reader',
-		body: 'A comment.',
-		createdAt: new Date(index * 1000).toISOString(),
-		id,
-		isOwner: false,
-		source: 'web',
-		status,
-		thread: 'mixes/voyager',
-		...(email === undefined ? undefined : { authorEmail: email }),
-	}));
+async function statesOf(store: CommentModerationStore, ids: Array<string>) {
+	const states = [];
 
-	function update(ids: Array<string>, change: Partial<StoredComment>): Promise<number> {
-		const matched = comments.filter((comment) => ids.includes(comment.id));
+	for (const id of ids) {
+		const comment = await store.getComment(id);
 
-		for (const comment of matched) Object.assign(comment, change);
-
-		return Promise.resolve(matched.length);
+		states.push({ id, isOwner: comment?.isOwner, status: comment?.status });
 	}
 
-	return {
-		comments,
-		deleteComment: () => Promise.resolve(undefined),
-		getComment: (id) => Promise.resolve(comments.find((comment) => comment.id === id)),
-		listApproved: () => Promise.resolve([]),
-		listPending: () => Promise.resolve(comments.filter((comment) => comment.status === 'pending')),
-		setOwner: (ids, isOwner) => update(ids, { isOwner }),
-		setStatus: (ids, status) => update(ids, { status }),
-	};
+	return states;
 }
 
 test('approving an owner candidate by id makes it the Owner, and only on approval', async () => {
-	const store = createStore([
-		{ email: ' Owner@Example.test ', id: 'mine' },
-		{ email: owner, id: 'rejected-mine' },
+	const store = createMemoryStore([
+		{ authorEmail: ' Owner@Example.test ', id: 'mine' },
+		{ authorEmail: owner, id: 'rejected-mine' },
 		{ id: 'theirs' },
 	]);
 
@@ -83,7 +62,7 @@ test('approving an owner candidate by id makes it the Owner, and only on approva
 		isOwnerCandidate: isSiteOwnerCandidate,
 	});
 
-	expect(store.comments.map(({ id, isOwner, status }) => ({ id, isOwner, status }))).toEqual([
+	expect(await statesOf(store, ['mine', 'rejected-mine', 'theirs'])).toEqual([
 		{ id: 'mine', isOwner: true, status: 'approved' },
 		{ id: 'rejected-mine', isOwner: false, status: 'rejected' },
 		{ id: 'theirs', isOwner: false, status: 'approved' },
@@ -91,7 +70,7 @@ test('approving an owner candidate by id makes it the Owner, and only on approva
 });
 
 test('refuses an unknown id and an already decided comment, deciding the rest', async () => {
-	const store = createStore([{ id: 'waiting' }, { id: 'done', status: 'spam' }]);
+	const store = createMemoryStore([{ id: 'waiting' }, { id: 'done', status: 'spam' }]);
 
 	const report = await decideComments(store, {
 		decision: 'approved',
@@ -106,7 +85,24 @@ test('refuses an unknown id and an already decided comment, deciding the rest', 
 			{ id: 'done', reason: 'already spam' },
 		],
 	});
-	expect(store.comments.find((comment) => comment.id === 'done')?.status).toBe('spam');
+	await expect(store.getComment('done')).resolves.toMatchObject({ status: 'spam' });
+});
+
+test('refuses a comment decided elsewhere between its read and its decision', async () => {
+	const store = createMemoryStore([{ id: 'contested' }]);
+
+	const report = await decideComments(store, {
+		decision: 'approved',
+		ids: ['contested'],
+		async isOwnerCandidate(comment) {
+			await store.decide([comment.id], 'spam');
+
+			return false;
+		},
+	});
+
+	expect(report.refused).toEqual([{ id: 'contested', reason: 'decided elsewhere meanwhile' }]);
+	await expect(store.getComment('contested')).resolves.toMatchObject({ status: 'spam' });
 });
 
 test("marks a candidate only on a page that lists the comment's owner, or lists no owners", async () => {

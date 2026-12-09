@@ -55,7 +55,7 @@ test('opens a relative file against the config directory and writes through to i
 			configDirectory: directory,
 		});
 
-		await store.setStatus(['waiting'], 'approved');
+		await store.decide(['waiting'], 'approved');
 	}
 
 	const check = new DatabaseSync(file);

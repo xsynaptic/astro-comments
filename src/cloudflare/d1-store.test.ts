@@ -4,10 +4,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import type { D1Binding } from '#cloudflare/d1-store.ts';
-
-import { createSqliteD1Binding } from '#cloudflare/d1-sqlite-binding.ts';
 import { createD1CommentStore } from '#cloudflare/d1-store.ts';
+import { createSqliteCommentStore, createSqliteD1Binding } from '#sqlite/sqlite-comment-store.ts';
 
 const schema = readFileSync(
 	path.join(import.meta.dirname, '../../migrations/0000-initial.sql'),
@@ -31,10 +29,6 @@ beforeEach(() => {
 afterEach(() => {
 	database.close();
 });
-
-function createBinding(): D1Binding {
-	return createSqliteD1Binding(database);
-}
 
 function seed(
 	rows: Array<{ createdAt?: number; email?: string; id: string; status: string; thread?: string }>,
@@ -84,7 +78,7 @@ describe('the write path', () => {
 			{ id: 'spam', status: 'spam' },
 		]);
 
-		const store = createD1CommentStore(createBinding());
+		const store = createSqliteCommentStore(database);
 
 		await expect(store.findApprovedParent('approved')).resolves.toBe('mixes/other');
 		await expect(store.findApprovedParent('pending')).resolves.toBeUndefined();
@@ -93,7 +87,7 @@ describe('the write path', () => {
 	});
 
 	test("inserts a pending web comment, never the Owner's, with SQL NULL for every absent field", async () => {
-		await createD1CommentStore(createBinding()).insert({
+		await createSqliteCommentStore(database).insert({
 			author: 'Reader',
 			body: 'A comment worth keeping.',
 			createdAt: '2025-11-23T12:00:00.000Z',
@@ -121,7 +115,7 @@ describe('the write path', () => {
 	});
 
 	test('writes each field to its own column', async () => {
-		await createD1CommentStore(createBinding()).insert({
+		await createSqliteCommentStore(database).insert({
 			author: 'Reader',
 			authorEmail: 'reader@example.test',
 			authorUrl: 'https://example.test/',
@@ -161,7 +155,7 @@ describe('the write path', () => {
 		}
 
 		await expect(
-			createD1CommentStore(createBinding()).countRecentComments('visitor', at(1500)),
+			createSqliteCommentStore(database).countRecentComments('visitor', at(1500)),
 		).resolves.toBe(4);
 	});
 
@@ -171,7 +165,7 @@ describe('the write path', () => {
 			prepare(sql) {
 				countSql = sql;
 
-				return createBinding().prepare(sql);
+				return createSqliteD1Binding(database).prepare(sql);
 			},
 		});
 
@@ -191,7 +185,7 @@ describe('moderation', () => {
 			{ createdAt: 5, id: 'decided', status: 'approved' },
 		]);
 
-		const pending = await createD1CommentStore(createBinding()).listPending();
+		const pending = await createSqliteCommentStore(database).listPending();
 
 		expect(pending.map((comment) => comment.id)).toEqual(['older', 'newer']);
 		expect(pending[0]).toEqual({
@@ -216,7 +210,7 @@ describe('moderation', () => {
 			{ createdAt: 1, id: 'held', status: 'pending', thread: 'mixes/a' },
 		]);
 
-		const approved = await createD1CommentStore(createBinding()).listApproved();
+		const approved = await createSqliteCommentStore(database).listApproved();
 
 		expect(approved.map((comment) => comment.id)).toEqual([
 			'a',
@@ -230,7 +224,7 @@ describe('moderation', () => {
 		database.exec(`INSERT INTO comments (id, thread, parent_id, author, author_email, author_url, email_hash, is_owner, body, status, source, created_at, ip_hash)
 VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'https://example.test/', 'a-hash', 1, 'Thanks.', 'approved', 'wordpress', '2020-01-01T00:00:00.000Z', 'ip-hash')`);
 
-		await expect(createD1CommentStore(createBinding()).listApproved()).resolves.toEqual([
+		await expect(createSqliteCommentStore(database).listApproved()).resolves.toEqual([
 			{
 				author: 'Basilisk',
 				authorUrl: 'https://example.test/',
@@ -245,19 +239,49 @@ VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'http
 		]);
 	});
 
-	test('sets the status of every id it is given, past the bound parameter cap, and counts them', async () => {
+	test('decides every pending id it is given, past the bound parameter cap, and answers them', async () => {
 		const ids = Array.from({ length: 150 }, (_, index) => `id-${String(index)}`);
 
 		seed(ids.map((id) => ({ id, status: 'pending' })));
 
-		const store = createD1CommentStore(createBinding());
+		const decided = await createSqliteCommentStore(database).decide([...ids, 'missing'], 'spam');
 
-		await expect(store.setStatus([...ids, 'missing'], 'spam')).resolves.toBe(150);
+		expect(decided).toHaveLength(150);
+		expect(decided).toEqual(expect.arrayContaining(ids));
 		expect(
 			database.prepare(`SELECT COUNT(*) AS count FROM comments WHERE status = 'spam'`).get(),
-		).toEqual({
-			count: 150,
-		});
+		).toEqual({ count: 150 });
+	});
+
+	test('decides only a pending comment, so a decision is one-way', async () => {
+		seed([
+			{ id: 'done', status: 'approved' },
+			{ id: 'waiting', status: 'pending' },
+		]);
+
+		const store = createSqliteCommentStore(database);
+
+		await expect(store.decide(['done', 'waiting'], 'spam')).resolves.toEqual(['waiting']);
+		await expect(store.getComment('done')).resolves.toMatchObject({ status: 'approved' });
+	});
+
+	test('marks the Owner in the same write, and only when asked', async () => {
+		seed([
+			{ id: 'mine', status: 'pending' },
+			{ id: 'theirs', status: 'pending' },
+		]);
+
+		const store = createSqliteCommentStore(database);
+
+		await store.decide(['mine'], 'approved', { isOwner: true });
+		await store.decide(['theirs'], 'approved');
+
+		expect(database.prepare('SELECT id, is_owner, status FROM comments ORDER BY id').all()).toEqual(
+			[
+				{ id: 'mine', is_owner: 1, status: 'approved' },
+				{ id: 'theirs', is_owner: 0, status: 'approved' },
+			],
+		);
 	});
 
 	test('drops the IP hash of a decided comment, and keeps it on one still pending', async () => {
@@ -265,19 +289,17 @@ VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'http
 			`INSERT INTO comments (id, thread, author, body, status, created_at, ip_hash) VALUES (?, 'mixes/voyager', 'Reader', 'Hi.', 'pending', '2020-01-01T00:00:00.000Z', 'visitor')`,
 		);
 
-		for (const id of ['approved', 'rejected', 'spam', 'requeued', 'untouched']) insert.run(id);
+		for (const id of ['approved', 'rejected', 'spam', 'untouched']) insert.run(id);
 
-		const store = createD1CommentStore(createBinding());
+		const store = createSqliteCommentStore(database);
 
-		await store.setStatus(['approved'], 'approved');
-		await store.setStatus(['rejected'], 'rejected');
-		await store.setStatus(['spam'], 'spam');
-		await store.setStatus(['requeued'], 'pending');
+		await store.decide(['approved'], 'approved');
+		await store.decide(['rejected'], 'rejected');
+		await store.decide(['spam'], 'spam');
 
 		expect(database.prepare('SELECT id, ip_hash FROM comments ORDER BY id').all()).toEqual([
 			{ id: 'approved', ip_hash: null },
 			{ id: 'rejected', ip_hash: null },
-			{ id: 'requeued', ip_hash: 'visitor' },
 			{ id: 'spam', ip_hash: null },
 			{ id: 'untouched', ip_hash: 'visitor' },
 		]);
@@ -289,7 +311,7 @@ VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'http
 			{ id: 'kept', status: 'pending' },
 		]);
 
-		const store = createD1CommentStore(createBinding());
+		const store = createSqliteCommentStore(database);
 
 		await expect(store.deleteComment('gone')).resolves.toMatchObject({
 			id: 'gone',
