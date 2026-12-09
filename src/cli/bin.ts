@@ -11,7 +11,7 @@ import {
 	deleteComment,
 	listPendingComments,
 	moderateComments,
-	pullComments,
+	printPull,
 	reportOrphans,
 } from '#cli/commands.ts';
 import { loadCommentsConfig } from '#cli/config.ts';
@@ -112,9 +112,7 @@ function toCommand(
 			return (config) => listPendingComments(config, target, { isJson: json });
 		}
 		case 'pull': {
-			return async (config) => {
-				await pullComments(config, target);
-			};
+			return (config) => printPull(config, target);
 		}
 		case 'schema': {
 			if (operands.length > 0) {

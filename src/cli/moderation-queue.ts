@@ -1,10 +1,7 @@
-import { styleText } from 'node:util';
-
 import type { Decision, OwnerCheck } from '#cli/moderation.ts';
 import type { CommentModerationStore, StoredComment } from '#store.ts';
 
-import { applyDecision, decisionColours } from '#cli/moderation.ts';
-import { printComment, printLegend, readKey } from '#cli/terminal.ts';
+import { applyDecision } from '#cli/moderation.ts';
 
 export interface ModerationTally {
 	approved: number;
@@ -13,7 +10,27 @@ export interface ModerationTally {
 	spam: number;
 }
 
-type Choice = (typeof choices)[number];
+type ModerationChoice = (typeof choices)[number];
+
+export type ModerationKey = ModerationChoice['key'];
+
+export type ModerationOutcome =
+	| { count: number; kind: 'approvedAll' }
+	| { decision: Decision; kind: 'decided' }
+	| { kind: 'empty' };
+
+export interface ModerationPrompt {
+	choose: (
+		comment: StoredComment,
+		context: {
+			choices: ReadonlyArray<ModerationChoice>;
+			isCandidate: boolean;
+			position: number;
+			total: number;
+		},
+	) => Promise<ModerationKey | undefined>;
+	report: (outcome: ModerationOutcome) => void;
+}
 
 const choices = [
 	{ key: 'a', label: 'approve', status: 'approved' },
@@ -26,7 +43,7 @@ const choices = [
 
 export async function runModerationQueue(
 	store: CommentModerationStore,
-	isOwnerCandidate: OwnerCheck,
+	{ isOwnerCandidate, prompt }: { isOwnerCandidate: OwnerCheck; prompt: ModerationPrompt },
 ): Promise<ModerationTally> {
 	const pending = await store.listPending();
 	const candidateIds = new Set<string>();
@@ -37,14 +54,20 @@ export async function runModerationQueue(
 
 	const tally: ModerationTally = { approved: 0, rejected: 0, skipped: 0, spam: 0 };
 
-	if (pending.length === 0) console.log(styleText('green', '✓ Nothing pending'));
+	if (pending.length === 0) prompt.report({ kind: 'empty' });
 
 	for (const [index, comment] of pending.entries()) {
 		const isCandidate = candidateIds.has(comment.id);
-		const choice = await promptChoice(comment, {
-			isLast: index === pending.length - 1,
-			marker: `${String(index + 1)}/${String(pending.length)}${isCandidate ? styleText('yellow', ' Owner') : ''}`,
+		// `A` decides the same row as `a` once this is the last one left
+		const available =
+			index === pending.length - 1 ? choices.filter((choice) => choice.key !== 'A') : choices;
+		const key = await prompt.choose(comment, {
+			choices: available,
+			isCandidate,
+			position: index + 1,
+			total: pending.length,
 		});
+		const choice = available.find((candidate) => candidate.key === key);
 
 		if (!choice || choice.key === 'q') break;
 
@@ -52,66 +75,29 @@ export async function runModerationQueue(
 			const remaining = pending.slice(index);
 			const approvable = remaining.filter((candidate) => !candidateIds.has(candidate.id));
 
-			await approveAll(store, approvable, tally);
+			await store.setStatus(
+				approvable.map((candidate) => candidate.id),
+				'approved',
+			);
+			tally.approved += approvable.length;
 			tally.skipped += remaining.length - approvable.length;
+			prompt.report({ count: approvable.length, kind: 'approvedAll' });
 			break;
 		}
 
-		await decide(store, { choice, comment, isCandidate, tally });
+		if (!('status' in choice)) {
+			tally.skipped += 1;
+			continue;
+		}
+
+		await applyDecision(store, {
+			decision: choice.status,
+			id: comment.id,
+			isOwner: isCandidate && choice.status === 'approved',
+		});
+		tally[choice.status] += 1;
+		prompt.report({ decision: choice.status, kind: 'decided' });
 	}
 
 	return tally;
-}
-
-async function approveAll(
-	store: CommentModerationStore,
-	approvable: Array<StoredComment>,
-	tally: ModerationTally,
-): Promise<void> {
-	await store.setStatus(
-		approvable.map((comment) => comment.id),
-		'approved',
-	);
-
-	tally.approved += approvable.length;
-	console.log(styleText('green', `  ✓ approved ${String(approvable.length)} remaining`));
-}
-
-async function decide(
-	store: CommentModerationStore,
-	{
-		choice,
-		comment,
-		isCandidate,
-		tally,
-	}: { choice: Choice; comment: StoredComment; isCandidate: boolean; tally: ModerationTally },
-): Promise<void> {
-	if (!('status' in choice)) {
-		tally.skipped += 1;
-		return;
-	}
-
-	await applyDecision(store, {
-		decision: choice.status,
-		id: comment.id,
-		isOwner: isCandidate && choice.status === 'approved',
-	});
-
-	tally[choice.status] += 1;
-	console.log(styleText(decisionColours[choice.status], `  ✓ ${choice.status}`));
-}
-
-// `A` decides the same row as `a` once this is the last one left
-async function promptChoice(
-	comment: StoredComment,
-	{ isLast, marker }: { isLast: boolean; marker: string },
-): Promise<Choice | undefined> {
-	const available = isLast ? choices.filter((choice) => choice.key !== 'A') : choices;
-
-	printComment(comment, styleText('dim', marker));
-	printLegend(available);
-
-	const key = await readKey(available.map((choice) => choice.key));
-
-	return available.find((choice) => choice.key === key);
 }

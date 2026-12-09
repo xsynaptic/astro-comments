@@ -4,80 +4,86 @@ import { styleText } from 'node:util';
 import type { CommentsConfig } from '#cli/define-config.ts';
 import type { ModerationTally } from '#cli/moderation-queue.ts';
 import type { Decision, DecisionReport, OwnerCheck } from '#cli/moderation.ts';
-import type { SnapshotTally, SnapshotTarget } from '#snapshot/snapshot.ts';
+import type { CommentsTarget, SnapshotTally } from '#snapshot/snapshot.ts';
 import type { CommentModerationStore, StoredComment } from '#store.ts';
 
-import { openCommentStore } from '#cli/config.ts';
+import { pullComments, withCommentStore } from '#cli/config.ts';
 import { runModerationQueue } from '#cli/moderation-queue.ts';
 import { createOwnerCheck, decideComments, decisionColours } from '#cli/moderation.ts';
 import { findOrphanedThreads, printOrphanedThreads } from '#cli/orphans.ts';
 import { readThreadRegistry } from '#cli/registry-file.ts';
-import { printComment, readKey } from '#cli/terminal.ts';
+import { createTerminalPrompt, printComment, readKey } from '#cli/terminal.ts';
 import { createThreadResolver } from '#registry.ts';
-import { toSnapshotFile, writeCommentsSnapshot } from '#snapshot/snapshot.ts';
+import { writeCommentsSnapshot } from '#snapshot/snapshot.ts';
 
-export async function decideByIds(
-	config: CommentsConfig,
-	target: SnapshotTarget,
-	{ decision, ids }: { decision: Decision; ids: ReadonlyArray<string> },
-): Promise<DecisionReport> {
-	const report = await withStore(config, target, (store) =>
-		decideComments(store, { decision, ids, isOwnerCandidate: createConfigOwnerCheck(config) }),
-	);
-
-	for (const { id, isOwner } of report.decided) {
-		console.log(
-			styleText(decisionColours[decision], `✓ ${decision} ${id}${isOwner ? ' as the Owner' : ''}`),
-		);
-	}
-
-	for (const { id, reason } of report.refused) {
-		console.error(styleText('yellow', `✗ ${id}: ${reason}`));
-	}
-
-	if (decision === 'approved' && report.decided.length > 0) await pullComments(config, target);
-
-	return report;
+interface CommandOutcome<Result> {
+	isPublished: boolean;
+	result: Result;
 }
 
-export async function deleteComment(
+export function decideByIds(
 	config: CommentsConfig,
-	target: SnapshotTarget,
+	target: CommentsTarget,
+	{ decision, ids }: { decision: Decision; ids: ReadonlyArray<string> },
+): Promise<DecisionReport> {
+	return runPublishingCommand(config, target, async (store) => {
+		const report = await decideComments(store, {
+			decision,
+			ids,
+			isOwnerCandidate: createConfigOwnerCheck(config),
+		});
+
+		for (const { id, isOwner } of report.decided) {
+			console.log(
+				styleText(
+					decisionColours[decision],
+					`✓ ${decision} ${id}${isOwner ? ' as the Owner' : ''}`,
+				),
+			);
+		}
+
+		for (const { id, reason } of report.refused) {
+			console.error(styleText('yellow', `✗ ${id}: ${reason}`));
+		}
+
+		return { isPublished: decision === 'approved' && report.decided.length > 0, result: report };
+	});
+}
+
+export function deleteComment(
+	config: CommentsConfig,
+	target: CommentsTarget,
 	{ id, isConfirmed }: { id: string; isConfirmed: boolean },
 ): Promise<StoredComment | undefined> {
 	if (!isConfirmed && !process.stdin.isTTY) {
 		throw new Error('delete needs --yes without an interactive terminal');
 	}
 
-	const removed = await withStore(config, target, async (store) => {
+	return runPublishingCommand(config, target, async (store) => {
 		const comment = await store.getComment(id);
 
 		if (!comment) throw new Error(`No comment with id ${id}`);
 
 		if (!isConfirmed && !(await isDeleteConfirmed(comment))) {
 			console.log(styleText('dim', 'Kept'));
-			return;
+			return { isPublished: false, result: undefined };
 		}
 
 		const deleted = await store.deleteComment(id);
 
 		console.log(styleText('green', `✓ Deleted ${id}`));
 
-		return deleted;
+		return { isPublished: deleted?.status === 'approved', result: deleted };
 	});
-
-	if (removed?.status === 'approved') await pullComments(config, target);
-
-	return removed;
 }
 
 export async function listPendingComments(
 	config: CommentsConfig,
-	target: SnapshotTarget,
+	target: CommentsTarget,
 	{ isJson }: { isJson: boolean },
 ): Promise<void> {
 	const isOwnerCandidate = createConfigOwnerCheck(config);
-	const pending = await withStore(config, target, (store) => store.listPending());
+	const pending = await withCommentStore(config, target, (store) => store.listPending());
 	const rows = [];
 
 	for (const comment of pending) {
@@ -96,10 +102,9 @@ export async function listPendingComments(
 	}
 }
 
-// The site reads a snapshot, so an approval reaches it only after a pull
-export async function moderateComments(
+export function moderateComments(
 	config: CommentsConfig,
-	target: SnapshotTarget,
+	target: CommentsTarget,
 ): Promise<ModerationTally> {
 	if (!process.stdin.isTTY) {
 		throw new Error(
@@ -107,51 +112,35 @@ export async function moderateComments(
 		);
 	}
 
-	const tally = await withStore(config, target, async (store) => {
+	return runPublishingCommand(config, target, async (store) => {
 		console.log(styleText('bold', `Moderation queue · ${target}`));
 
-		return runModerationQueue(store, createConfigOwnerCheck(config));
+		const tally = await runModerationQueue(store, {
+			isOwnerCandidate: createConfigOwnerCheck(config),
+			prompt: createTerminalPrompt(),
+		});
+
+		console.log(
+			styleText(
+				'dim',
+				`Approved ${String(tally.approved)} · rejected ${String(tally.rejected)} · spam ${String(tally.spam)} · skipped ${String(tally.skipped)}`,
+			),
+		);
+
+		return { isPublished: tally.approved > 0, result: tally };
 	});
-
-	console.log(
-		styleText(
-			'dim',
-			`Approved ${String(tally.approved)} · rejected ${String(tally.rejected)} · spam ${String(tally.spam)} · skipped ${String(tally.skipped)}`,
-		),
-	);
-
-	if (tally.approved > 0) await pullComments(config, target);
-
-	return tally;
 }
 
-export async function reportOrphans(config: CommentsConfig, target: SnapshotTarget): Promise<void> {
-	const orphans = await withStore(config, target, (store) =>
+export async function printPull(config: CommentsConfig, target: CommentsTarget): Promise<void> {
+	printPullTally(await pullComments(config, target));
+}
+
+export async function reportOrphans(config: CommentsConfig, target: CommentsTarget): Promise<void> {
+	const orphans = await withCommentStore(config, target, (store) =>
 		findOrphanedThreads(store, config.threadRegistry, config.ignoredOrphans),
 	);
 
 	printOrphanedThreads(orphans);
-}
-
-export async function pullComments(
-	config: CommentsConfig,
-	target: SnapshotTarget,
-): Promise<SnapshotTally> {
-	const filePath = toSnapshotFile(config.snapshotDirectory, target);
-	const tally = await withStore(config, target, (store) => writeCommentsSnapshot(store, filePath));
-
-	const written = tally.approved === 1 ? 'comment' : 'comments';
-
-	console.log(
-		styleText(
-			'green',
-			`✓ ${String(tally.approved)} approved ${written} written to ${path.relative(process.cwd(), filePath)}`,
-		),
-	);
-
-	if (tally.pending > 0) console.log(styleText('yellow', `${String(tally.pending)} pending`));
-
-	return tally;
 }
 
 function createConfigOwnerCheck(config: CommentsConfig): OwnerCheck {
@@ -170,16 +159,33 @@ async function isDeleteConfirmed(comment: StoredComment): Promise<boolean> {
 	return (await readKey(['y', 'n'])) === 'y';
 }
 
-async function withStore<Result>(
-	config: CommentsConfig,
-	target: SnapshotTarget,
-	run: (store: CommentModerationStore) => Promise<Result>,
-): Promise<Result> {
-	const { dispose, store } = await openCommentStore(config, target);
+function printPullTally({ approved, filePath, pending }: SnapshotTally): void {
+	const written = approved === 1 ? 'comment' : 'comments';
 
-	try {
-		return await run(store);
-	} finally {
-		await dispose();
-	}
+	console.log(
+		styleText(
+			'green',
+			`✓ ${String(approved)} approved ${written} written to ${path.relative(process.cwd(), filePath)}`,
+		),
+	);
+
+	if (pending > 0) console.log(styleText('yellow', `${String(pending)} pending`));
+}
+
+function runPublishingCommand<Result>(
+	config: CommentsConfig,
+	target: CommentsTarget,
+	command: (store: CommentModerationStore) => Promise<CommandOutcome<Result>>,
+): Promise<Result> {
+	return withCommentStore(config, target, async (store) => {
+		const { isPublished, result } = await command(store);
+
+		if (isPublished) {
+			printPullTally(
+				await writeCommentsSnapshot(store, { directory: config.snapshotDirectory, target }),
+			);
+		}
+
+		return result;
+	});
 }

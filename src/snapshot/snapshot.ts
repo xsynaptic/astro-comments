@@ -7,7 +7,12 @@ import type { CommentModerationStore } from '#store.ts';
 
 import { approvedCommentSchema } from '#schemas.ts';
 
-export type SnapshotTarget = 'local' | 'remote';
+export type CommentsTarget = 'local' | 'remote';
+
+export interface SnapshotLocation {
+	directory: string;
+	target: CommentsTarget;
+}
 
 export const commentsSnapshotSchema = z.object({
 	pulledAt: z.iso.datetime(),
@@ -18,45 +23,55 @@ export type CommentsSnapshot = z.infer<typeof commentsSnapshotSchema>;
 
 export interface SnapshotTally {
 	approved: number;
+	filePath: string;
 	pending: number;
 }
 
-export async function readCommentsByThread(
-	filePath: string,
-): Promise<Map<string, Array<ApprovedComment>>> {
-	const { rows } = await readCommentsSnapshot(filePath);
-	const commentsByThread = new Map<string, Array<ApprovedComment>>();
+export async function readApprovedComments(
+	location: SnapshotLocation,
+	{ isRequired }: { isRequired: boolean },
+): Promise<Array<ApprovedComment>> {
+	try {
+		const { rows } = await readCommentsSnapshot(location);
 
-	for (const row of rows) {
-		const existing = commentsByThread.get(row.thread);
+		return rows;
+	} catch (error) {
+		if (isRequired) throw error;
 
-		if (existing) existing.push(row);
-		else commentsByThread.set(row.thread, [row]);
+		console.warn(error instanceof Error ? error.message : String(error));
+
+		return [];
 	}
-
-	return commentsByThread;
 }
 
-export async function readCommentsSnapshot(filePath: string): Promise<CommentsSnapshot> {
-	return commentsSnapshotSchema.parse(JSON.parse(await readFile(filePath, 'utf8')));
-}
+export async function readCommentsSnapshot(location: SnapshotLocation): Promise<CommentsSnapshot> {
+	const filePath = toSnapshotFile(location);
 
-// Local and remote pulls write separate files, so a production build never reads local data
-export function toSnapshotFile(directory: string, target: SnapshotTarget): string {
-	return path.join(directory, `approved-${target}.json`);
+	try {
+		return commentsSnapshotSchema.parse(JSON.parse(await readFile(filePath, 'utf8')));
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		const pull =
+			location.target === 'local' ? 'astro-comments pull --local' : 'astro-comments pull';
+
+		throw new Error(`No usable comments snapshot at ${filePath} (${reason}); run ${pull}`, {
+			cause: error,
+		});
+	}
 }
 
 export async function writeCommentsSnapshot(
 	store: CommentModerationStore,
-	filePath: string,
+	location: SnapshotLocation,
 ): Promise<SnapshotTally> {
+	const filePath = toSnapshotFile(location);
 	const [rows, pending] = await Promise.all([store.listApproved(), store.listPending()]);
 
 	await mkdir(path.dirname(filePath), { recursive: true });
 	await writeFile(`${filePath}.tmp`, serializeSnapshot(new Date().toISOString(), rows));
 	await rename(`${filePath}.tmp`, filePath);
 
-	return { approved: rows.length, pending: pending.length };
+	return { approved: rows.length, filePath, pending: pending.length };
 }
 
 // One row per line, so a site committing the file sees an approval as a one-line diff
@@ -64,4 +79,9 @@ function serializeSnapshot(pulledAt: string, rows: Array<ApprovedComment>): stri
 	const lines = rows.map((row) => JSON.stringify(row)).join(',\n');
 
 	return `{"pulledAt":${JSON.stringify(pulledAt)},"rows":[\n${lines}\n]}\n`;
+}
+
+// Local and remote pulls write separate files, so a production build never reads local data
+function toSnapshotFile({ directory, target }: SnapshotLocation): string {
+	return path.join(directory, `approved-${target}.json`);
 }

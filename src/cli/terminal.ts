@@ -1,7 +1,10 @@
 import { once } from 'node:events';
 import { styleText } from 'node:util';
 
+import type { ModerationPrompt } from '#cli/moderation-queue.ts';
 import type { StoredComment } from '#store.ts';
+
+import { decisionColours } from '#cli/moderation.ts';
 
 // Raw mode swallows SIGINT, so ctrl-c arrives as a keystroke
 const interrupt = '\u{3}';
@@ -21,6 +24,35 @@ export function toPrintable(text: string): string {
 
 function toCodePoint(character: string): string {
 	return (character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0');
+}
+
+export function createTerminalPrompt(): ModerationPrompt {
+	return {
+		choose(comment, { choices, isCandidate, position, total }) {
+			const owner = isCandidate ? styleText('yellow', ' Owner') : '';
+
+			printComment(comment, styleText('dim', `${String(position)}/${String(total)}${owner}`));
+			printLegend(choices);
+
+			return readKey(choices.map((choice) => choice.key));
+		},
+		report(outcome) {
+			switch (outcome.kind) {
+				case 'approvedAll': {
+					console.log(styleText('green', `  ✓ approved ${String(outcome.count)} remaining`));
+					break;
+				}
+				case 'decided': {
+					console.log(styleText(decisionColours[outcome.decision], `  ✓ ${outcome.decision}`));
+					break;
+				}
+				case 'empty': {
+					console.log(styleText('green', '✓ Nothing pending'));
+					break;
+				}
+			}
+		},
+	};
 }
 
 export function printComment(stored: StoredComment, marker: string): void {
@@ -52,7 +84,7 @@ export function printComment(stored: StoredComment, marker: string): void {
 	);
 }
 
-export function printLegend(choices: ReadonlyArray<{ key: string; label: string }>): void {
+function printLegend(choices: ReadonlyArray<{ key: string; label: string }>): void {
 	const legend = choices.map(
 		(choice) => `${styleText('bold', choice.key)} ${styleText('dim', choice.label)}`,
 	);
@@ -61,7 +93,9 @@ export function printLegend(choices: ReadonlyArray<{ key: string; label: string 
 }
 
 // Resolves undefined on ctrl-c, which every caller reads as quit
-export async function readKey(keys: ReadonlyArray<string>): Promise<string | undefined> {
+export async function readKey<Key extends string>(
+	keys: ReadonlyArray<Key>,
+): Promise<Key | undefined> {
 	const { stdin } = process;
 
 	if (!stdin.isTTY) throw new Error('This prompt needs an interactive terminal');
@@ -75,7 +109,10 @@ export async function readKey(keys: ReadonlyArray<string>): Promise<string | und
 			const [key] = (await once(stdin, 'data')) as [string];
 
 			if (key === interrupt) return undefined;
-			if (keys.includes(key)) return key;
+
+			const match = keys.find((candidate) => candidate === key);
+
+			if (match !== undefined) return match;
 		}
 	} finally {
 		stdin.setRawMode(false);

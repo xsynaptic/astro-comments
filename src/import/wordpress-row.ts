@@ -1,8 +1,7 @@
 import type { CommentStatus } from '#store.ts';
 
-import { toCommentBody, toDisplayName } from '#comment-text.ts';
+import { normalizeEmail, toCommentBody, toDisplayName, toEmailHash } from '#comment-text.ts';
 import { htmlToCommentMarkdown } from '#import/html-to-markdown.ts';
-import { sha256 } from '#sha256.ts';
 
 export interface WordPressCommentRow {
 	comment_approved: string;
@@ -65,12 +64,12 @@ export async function toImportedComment(
 		status,
 		thread,
 	};
-	const email = row.comment_author_email.trim().toLowerCase();
+	const email = normalizeEmail(row.comment_author_email);
 	const url = row.comment_author_url.trim();
 
 	if (email !== '') {
 		comment.authorEmail = email;
-		comment.emailHash = await sha256(email);
+		comment.emailHash = await toEmailHash(email);
 	}
 
 	if (url !== '') comment.authorUrl = url;

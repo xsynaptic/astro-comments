@@ -1,18 +1,11 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 
+import type { ModerationKey, ModerationOutcome, ModerationPrompt } from '#cli/moderation-queue.ts';
 import type { CommentModerationStore, StoredComment } from '#store.ts';
 
 import { runModerationQueue } from '#cli/moderation-queue.ts';
 import { createOwnerCheck } from '#cli/moderation.ts';
 import { createThreadResolver } from '#registry.ts';
-
-const keys = vi.hoisted<Array<string>>(() => []);
-
-vi.mock('#cli/terminal.ts', () => ({
-	printComment: vi.fn(),
-	printLegend: vi.fn(),
-	readKey: () => Promise.resolve(keys.shift()),
-}));
 
 const owner = 'owner@example.test';
 
@@ -24,9 +17,33 @@ const isOwnerCandidate = createOwnerCheck(
 let comments: Array<StoredComment>;
 
 beforeEach(() => {
-	vi.spyOn(console, 'log').mockImplementation(vi.fn());
 	comments = [];
 });
+
+function scripted(keys: Array<ModerationKey>): ModerationPrompt & {
+	offered: Array<Array<string>>;
+	outcomes: Array<ModerationOutcome>;
+} {
+	const offered: Array<Array<string>> = [];
+	const outcomes: Array<ModerationOutcome> = [];
+
+	return {
+		choose(_comment, { choices }) {
+			offered.push(choices.map((choice) => choice.key));
+
+			return Promise.resolve(keys.shift());
+		},
+		offered,
+		outcomes,
+		report(outcome) {
+			outcomes.push(outcome);
+		},
+	};
+}
+
+function moderate(prompt: ModerationPrompt) {
+	return runModerationQueue(createStore(), { isOwnerCandidate, prompt });
+}
 
 function seed(rows: Array<{ email?: string; id: string }>): void {
 	comments = rows.map(({ email, id }, index) => ({
@@ -73,9 +90,7 @@ describe('the moderation queue', () => {
 			{ email: ' Owner@Example.test ', id: 'mine' },
 			{ email: 'reader@example.test', id: 'theirs' },
 		]);
-		keys.push('a', 'a');
-
-		await runModerationQueue(createStore(), isOwnerCandidate);
+		await moderate(scripted(['a', 'a']));
 
 		expect(stateOf('mine')).toEqual({ isOwner: true, status: 'approved' });
 		expect(stateOf('theirs')).toEqual({ isOwner: false, status: 'approved' });
@@ -83,22 +98,47 @@ describe('the moderation queue', () => {
 
 	test("never marks a rejected owner-email comment as the Owner's", async () => {
 		seed([{ email: owner, id: 'impostor' }]);
-		keys.push('r');
-
-		await runModerationQueue(createStore(), isOwnerCandidate);
+		await moderate(scripted(['r']));
 
 		expect(stateOf('impostor')).toEqual({ isOwner: false, status: 'rejected' });
 	});
 
 	test('leaves owner candidates pending when approving all', async () => {
 		seed([{ id: 'first' }, { email: owner, id: 'candidate' }, { id: 'last' }]);
-		keys.push('A');
-
-		const tally = await runModerationQueue(createStore(), isOwnerCandidate);
+		const prompt = scripted(['A']);
+		const tally = await moderate(prompt);
 
 		expect(stateOf('first').status).toBe('approved');
 		expect(stateOf('last').status).toBe('approved');
 		expect(stateOf('candidate')).toEqual({ isOwner: false, status: 'pending' });
 		expect(tally).toEqual({ approved: 2, rejected: 0, skipped: 1, spam: 0 });
+		expect(prompt.outcomes).toEqual([{ count: 2, kind: 'approvedAll' }]);
+	});
+
+	test('offers approve all on every row but the last', async () => {
+		seed([{ id: 'first' }, { id: 'last' }]);
+
+		const prompt = scripted(['n', 'n']);
+
+		expect(await moderate(prompt)).toEqual({ approved: 0, rejected: 0, skipped: 2, spam: 0 });
+		expect(prompt.offered.map((keys) => keys.includes('A'))).toEqual([true, false]);
+	});
+
+	test('stops on quit, leaving the rest pending and uncounted', async () => {
+		seed([{ id: 'first' }, { id: 'second' }, { id: 'third' }]);
+
+		const tally = await moderate(scripted(['s', 'q']));
+
+		expect(stateOf('first').status).toBe('spam');
+		expect(stateOf('second').status).toBe('pending');
+		expect(tally).toEqual({ approved: 0, rejected: 0, skipped: 0, spam: 1 });
+	});
+
+	test('reports an empty queue', async () => {
+		const prompt = scripted([]);
+
+		await moderate(prompt);
+
+		expect(prompt.outcomes).toEqual([{ kind: 'empty' }]);
 	});
 });

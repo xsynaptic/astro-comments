@@ -1,6 +1,8 @@
 import type { ThreadResolver } from '#registry.ts';
 import type { CommentModerationStore, CommentStatus, StoredComment } from '#store.ts';
 
+import { normalizeEmail } from '#comment-text.ts';
+
 export type Decision = Exclude<CommentStatus, 'pending'>;
 
 export const decisionColours = {
@@ -94,8 +96,4 @@ export async function decideComments(
 	}
 
 	return report;
-}
-
-function normalizeEmail(email: string): string {
-	return email.trim().toLowerCase();
 }

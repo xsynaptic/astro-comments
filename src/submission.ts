@@ -4,11 +4,12 @@ import type { CommentMessages } from '#messages.ts';
 import type { ThreadPage } from '#registry.ts';
 import type { CommentStore, NewComment } from '#store.ts';
 
-import { toCommentBody, toDisplayName } from '#comment-text.ts';
+import { toCommentBody, toDisplayName, toEmailHash } from '#comment-text.ts';
 import { commentFields } from '#fields.ts';
 import { defaultMessages } from '#messages.ts';
 import { toNetworkKey } from '#network-key.ts';
 import { isThreadOpen } from '#registry.ts';
+import { toRejection } from '#rejection.ts';
 import { maximumThreadKeyLength, threadKeyPattern } from '#schemas.ts';
 import { sha256 } from '#sha256.ts';
 
@@ -76,7 +77,7 @@ export async function handleCommentSubmission(
 	} catch (error) {
 		console.error(error);
 
-		return reject(500, messages.unexpected);
+		return toRejection(500, messages.unexpected);
 	}
 }
 
@@ -143,26 +144,26 @@ async function processSubmission(
 
 	const page = await config.resolveThread(submission.thread, request);
 
-	if (page === undefined) return reject(400, messages.threadMissing);
+	if (page === undefined) return toRejection(400, messages.threadMissing);
 
-	if (!isThreadOpen(page)) return reject(403, messages.closed);
+	if (!isThreadOpen(page)) return toRejection(403, messages.closed);
 
 	if (!(await isValidParent(submission, page.path, { config, request })))
-		return reject(400, messages.parentMissing);
+		return toRejection(400, messages.parentMissing);
 
 	const ipHash = await sha256(`${config.ipSalt}${toNetworkKey(remoteIp)}`);
 	const rateLimit = { ...defaultRateLimit, ...config.rateLimit };
 
 	// Counts stored comments rather than attempts, so a failed challenge spends no one's allowance and this can run first
 	if (await isOverRateLimit(config.store, ipHash, rateLimit)) {
-		return reject(429, messages.tooMany, {
+		return toRejection(429, messages.tooMany, {
 			'retry-after': String(rateLimit.windowSeconds),
 		});
 	}
 
 	// Last, after the local checks: a challenge may be a network round trip, and a rejected request burns a single-use token
 	if (!(await config.challenge.verify(submission.challengeToken, remoteIp))) {
-		return reject(403, messages.challenge);
+		return toRejection(403, messages.challenge);
 	}
 
 	await config.store.insert(await toNewComment(submission, ipHash));
@@ -195,14 +196,15 @@ async function readSubmission(
 	challengeField: string,
 	messages: CommentMessages,
 ): Promise<Response | Submission> {
-	if (!isBodySizeAcceptable(request)) return reject(413, messages.tooLarge);
+	if (!isBodySizeAcceptable(request)) return toRejection(413, messages.tooLarge);
 
 	const form = await readFormData(request);
 
-	if (!form) return reject(400, messages.unreadable);
+	if (!form) return toRejection(400, messages.unreadable);
 
 	// Answered as `invalid`, so a bot cannot tell the trap from a schema failure
-	if (readField(form, commentFields.honeypot) !== undefined) return reject(400, messages.invalid);
+	if (readField(form, commentFields.honeypot) !== undefined)
+		return toRejection(400, messages.invalid);
 
 	const parsed = submissionSchema.safeParse({
 		author: readField(form, commentFields.author),
@@ -215,19 +217,15 @@ async function readSubmission(
 		thread: readField(form, commentFields.thread),
 	});
 
-	if (!parsed.success) return reject(400, messages.invalid);
+	if (!parsed.success) return toRejection(400, messages.invalid);
 
-	if (parsed.data.fillTimeMs < minimumFillTimeMs) return reject(400, messages.tooFast);
+	if (parsed.data.fillTimeMs < minimumFillTimeMs) return toRejection(400, messages.tooFast);
 
 	const { challengeToken, ...fields } = parsed.data;
 
-	if (challengeToken === undefined) return reject(403, messages.challengePending);
+	if (challengeToken === undefined) return toRejection(403, messages.challengePending);
 
 	return { ...fields, challengeToken };
-}
-
-function reject(status: number, message: string, headers: Record<string, string> = {}): Response {
-	return Response.json({ message }, { headers, status });
 }
 
 async function toNewComment(submission: Submission, ipHash: string): Promise<NewComment> {
@@ -242,7 +240,7 @@ async function toNewComment(submission: Submission, ipHash: string): Promise<New
 
 	if (submission.authorEmail !== undefined) {
 		comment.authorEmail = submission.authorEmail;
-		comment.emailHash = await sha256(submission.authorEmail.toLowerCase());
+		comment.emailHash = await toEmailHash(submission.authorEmail);
 	}
 
 	if (submission.authorUrl !== undefined) comment.authorUrl = submission.authorUrl;

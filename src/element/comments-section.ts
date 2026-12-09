@@ -4,6 +4,7 @@ import type { FormMemory } from '#element/form-memory.ts';
 import { BaseElement } from '#element/base-element.ts';
 import { createFormMemory, storedFields } from '#element/form-memory.ts';
 import { commentFields } from '#fields.ts';
+import { readRejectionMessage } from '#rejection.ts';
 
 export interface CommentsAcceptedDetail {
 	isReply: boolean;
@@ -188,21 +189,11 @@ export class CommentsSectionElement extends BaseElement {
 
 	async #readMessage(response: Response) {
 		try {
-			const payload: unknown = await response.json();
-
-			if (
-				typeof payload === 'object' &&
-				payload !== null &&
-				'message' in payload &&
-				typeof payload.message === 'string'
-			) {
-				return payload.message;
-			}
+			return readRejectionMessage(await response.json()) ?? this.#errorMessage;
 		} catch {
 			// An error page that is not JSON falls through to the generic message
+			return this.#errorMessage;
 		}
-
-		return this.#errorMessage;
 	}
 
 	#reject(detail: CommentsRejectedDetail) {

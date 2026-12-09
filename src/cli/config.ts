@@ -4,15 +4,16 @@ import { z } from 'zod';
 
 import type { CommentsConfig } from '#cli/define-config.ts';
 import type { D1HttpOptions } from '#cloudflare/d1-http-binding.ts';
-import type { SnapshotTarget } from '#snapshot/snapshot.ts';
+import type { CommentsTarget, SnapshotTally } from '#snapshot/snapshot.ts';
 import type { CommentModerationStore } from '#store.ts';
 
 import { commentsConfigSchema } from '#cli/define-config.ts';
 import { createD1HttpBinding } from '#cloudflare/d1-http-binding.ts';
 import { openD1LocalBinding } from '#cloudflare/d1-local-binding.ts';
 import { createD1CommentStore } from '#cloudflare/d1-store.ts';
+import { writeCommentsSnapshot } from '#snapshot/snapshot.ts';
 
-export interface CommentStoreConnection {
+interface CommentStoreConnection {
 	dispose: () => Promise<void>;
 	store: CommentModerationStore;
 }
@@ -40,9 +41,32 @@ export async function loadCommentsConfig(directory: string): Promise<CommentsCon
 	};
 }
 
-export async function openCommentStore(
+export function pullComments(
 	config: CommentsConfig,
-	target: SnapshotTarget,
+	target: CommentsTarget,
+): Promise<SnapshotTally> {
+	return withCommentStore(config, target, (store) =>
+		writeCommentsSnapshot(store, { directory: config.snapshotDirectory, target }),
+	);
+}
+
+export async function withCommentStore<Result>(
+	config: CommentsConfig,
+	target: CommentsTarget,
+	run: (store: CommentModerationStore) => Promise<Result>,
+): Promise<Result> {
+	const { dispose, store } = await openCommentStore(config, target);
+
+	try {
+		return await run(store);
+	} finally {
+		await dispose();
+	}
+}
+
+async function openCommentStore(
+	config: CommentsConfig,
+	target: CommentsTarget,
 ): Promise<CommentStoreConnection> {
 	const { publishEmailHash } = config;
 

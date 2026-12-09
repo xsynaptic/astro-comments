@@ -1,12 +1,16 @@
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import type { ApprovedComment } from '#schemas.ts';
 import type { CommentModerationStore } from '#store.ts';
 
-import { readCommentsByThread, writeCommentsSnapshot } from '#snapshot/snapshot.ts';
+import {
+	readApprovedComments,
+	readCommentsSnapshot,
+	writeCommentsSnapshot,
+} from '#snapshot/snapshot.ts';
 
 let directory: string;
 
@@ -40,29 +44,53 @@ function storeOf(rows: Array<ApprovedComment>): CommentModerationStore {
 	};
 }
 
-test('writes what a build reads back by thread, into a directory it creates, leaving no temporary file', async () => {
-	const rows = [approved('a', 'posts/one'), approved('b', 'posts/two'), approved('c', 'posts/one')];
-	const filePath = path.join(directory, 'cache', 'approved-local.json');
+test('writes what a build reads back, into a directory it creates, leaving no temporary file', async () => {
+	const rows = [approved('a', 'posts/one'), approved('b', 'posts/two')];
+	const location = { directory: path.join(directory, 'cache'), target: 'local' } as const;
 
-	const tally = await writeCommentsSnapshot(storeOf(rows), filePath);
+	const tally = await writeCommentsSnapshot(storeOf(rows), location);
 
-	expect(tally).toEqual({ approved: 3, pending: 0 });
-	expect(Object.fromEntries(await readCommentsByThread(filePath))).toEqual({
-		'posts/one': [rows[0], rows[2]],
-		'posts/two': [rows[1]],
+	expect(tally).toEqual({
+		approved: 2,
+		filePath: path.join(location.directory, 'approved-local.json'),
+		pending: 0,
 	});
-	expect(await readdir(path.dirname(filePath))).toEqual(['approved-local.json']);
+	expect(await readApprovedComments(location, { isRequired: true })).toEqual(rows);
+	expect(await readdir(location.directory)).toEqual(['approved-local.json']);
+});
+
+test('keeps local and remote pulls apart', async () => {
+	await writeCommentsSnapshot(storeOf([approved('a', 'posts/one')]), {
+		directory,
+		target: 'local',
+	});
+
+	await expect(readCommentsSnapshot({ directory, target: 'remote' })).rejects.toThrow(
+		`${path.join(directory, 'approved-remote.json')} (ENOENT`,
+	);
+});
+
+test('a missing snapshot fails a required read, and warns and reads as empty otherwise', async () => {
+	const location = { directory, target: 'local' } as const;
+	const warn = vi.spyOn(console, 'warn').mockImplementation(vi.fn());
+
+	await expect(readApprovedComments(location, { isRequired: true })).rejects.toThrow(
+		'run astro-comments pull --local',
+	);
+	expect(await readApprovedComments(location, { isRequired: false })).toEqual([]);
+	expect(warn).toHaveBeenCalledOnce();
+
+	warn.mockRestore();
 });
 
 test('writes one row per line, so an approval between pulls adds its own line and changes no other row', async () => {
-	const filePath = path.join(directory, 'approved-remote.json');
+	const location = { directory, target: 'remote' } as const;
 	const first = approved('a', 'posts/one');
 	const added = approved('b', 'posts/one');
 	const last = approved('c', 'posts/two');
 
 	async function rowLines(rows: Array<ApprovedComment>): Promise<Array<string>> {
-		await writeCommentsSnapshot(storeOf(rows), filePath);
-
+		const { filePath } = await writeCommentsSnapshot(storeOf(rows), location);
 		const contents = await readFile(filePath, 'utf8');
 
 		return contents.split('\n').slice(1);

@@ -1,12 +1,8 @@
-/* eslint-disable unicorn/no-null -- D1 answers and takes `null`, so the binding over SQLite must too */
-import type { D1Binding } from '@xsynaptic/astro-comments/cloudflare';
-
 import { createD1CommentStore } from '@xsynaptic/astro-comments/cloudflare';
+import { createSqliteD1Binding } from '@xsynaptic/astro-comments/cloudflare/node';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
-
-type Bound = Array<null | number | string>;
 
 export const playgroundThread = 'posts/hello';
 
@@ -40,15 +36,4 @@ database
 	)
 	.run(playgroundThread, approvedParentId);
 
-function statement(sql: string, values: Bound = []): ReturnType<D1Binding['prepare']> {
-	const prepared = database.prepare(sql);
-
-	return {
-		all: () => Promise.resolve({ results: prepared.all(...values) }),
-		bind: (...bound) => statement(sql, bound),
-		first: () => Promise.resolve(prepared.get(...values) ?? null),
-		run: () => Promise.resolve({ meta: { changes: Number(prepared.run(...values).changes) } }),
-	};
-}
-
-export const commentStore = createD1CommentStore({ prepare: (sql) => statement(sql) });
+export const commentStore = createD1CommentStore(createSqliteD1Binding(database));

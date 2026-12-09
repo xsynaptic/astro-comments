@@ -12,9 +12,9 @@ pnpm add @xsynaptic/astro-comments
 | --- | --- | --- |
 | `.` | Handler, schemas, messages, store interfaces | Server |
 | `./cloudflare` | D1 store, Turnstile siteverify | Server |
-| `./cloudflare/node` | D1 over HTTP, wrangler's local D1 | Node |
-| `./snapshot`, `./cli`, `./config` | Snapshot read and write, commands, `defineCommentsConfig` | Node |
-| `./render` | `buildThread`, `renderCommentBody`, `toAuthorHref` | Build |
+| `./cloudflare/node` | D1 over HTTP, wrangler's local D1, a D1 binding over `node:sqlite` for tests | Node |
+| `./snapshot`, `./cli`, `./config` | Snapshot read and write, `pullComments` and the moderation queue, `defineCommentsConfig` | Node |
+| `./render` | `createCommentCatalog`, `buildThread`, `renderCommentBody`, `toAuthorHref` | Build |
 | `./import` | WordPress body and row conversion | Node |
 | `./migrations/*` | The table's SQL, for a test database | Node |
 | `./element`, `./cloudflare/widget` | `<comments-section>`, `TurnstileWidget` | Browser |
