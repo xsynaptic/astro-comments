@@ -1,5 +1,11 @@
 # @xsynaptic/astro-comments
 
+## 0.7.1
+
+### Patch Changes
+
+- `<comments-section>` no longer throws on a thread with no comment form
+
 ## 0.7.0
 
 ### Minor Changes

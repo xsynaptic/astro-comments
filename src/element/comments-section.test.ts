@@ -5,10 +5,11 @@ import { defineCommentsSection } from '#element/comments-section.ts';
 import { createFormMemory } from '#element/form-memory.ts';
 
 const widget = { remove: vi.fn(), render: vi.fn() };
+const challenge = vi.fn(() => widget);
 
 const memory = createFormMemory('test-comment-form');
 
-defineCommentsSection({ challenge: () => widget, storageKey: 'test-comment-form' });
+defineCommentsSection({ challenge, storageKey: 'test-comment-form' });
 
 const errorMessage = 'Your comment could not be posted.';
 
@@ -287,6 +288,30 @@ describe('the events a section reports', () => {
 			{ message: errorMessage },
 		]);
 		document.removeEventListener('comments:rejected', rejected);
+	});
+});
+
+describe('a section closed to new comments', () => {
+	test('leaves its markup as rendered and builds no challenge', () => {
+		memory.save({ author: 'Ada' });
+
+		const container = document.createElement('div');
+
+		container.innerHTML = `
+			<comments-section>
+				<article id="comment-c1">
+					<button data-reply="c1" hidden type="button">Reply</button>
+				</article>
+			</comments-section>
+		`;
+		document.body.append(container);
+
+		const replyButton = element('[data-reply]');
+
+		element('comments-section').remove();
+
+		expect(replyButton.hidden).toBe(true);
+		expect(challenge).not.toHaveBeenCalled();
 	});
 });
 

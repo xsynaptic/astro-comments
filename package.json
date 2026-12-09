@@ -1,6 +1,6 @@
 {
 	"name": "@xsynaptic/astro-comments",
-	"version": "0.7.0",
+	"version": "0.7.1",
 	"description": "Static, moderated comments for Astro sites: a submission handler with pluggable storage and spam checks, build-time rendering, and a headless form element",
 	"type": "module",
 	"license": "MIT",

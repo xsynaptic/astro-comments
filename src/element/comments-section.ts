@@ -31,8 +31,17 @@ export class CommentsSectionElement extends BaseElement {
 	#abortController: AbortController | undefined;
 	#connectedAt = 0;
 	#memory: FormMemory;
+	#options: CommentsSectionOptions;
 	#replyOrigin: HTMLElement | undefined;
-	#widget: CommentChallengeWidget;
+	#widget: CommentChallengeWidget | undefined;
+
+	get #challengeWidget() {
+		if (this.#widget) return this.#widget;
+
+		this.#widget = this.#options.challenge();
+
+		return this.#widget;
+	}
 
 	// Handed over as an attribute so the site's strings stay out of the client bundle
 	get #errorMessage() {
@@ -53,11 +62,13 @@ export class CommentsSectionElement extends BaseElement {
 		if (!sectionOptions)
 			throw new Error('Register <comments-section> through defineCommentsSection()');
 
+		this.#options = sectionOptions;
 		this.#memory = createFormMemory(sectionOptions.storageKey);
-		this.#widget = sectionOptions.challenge();
 	}
 
 	connectedCallback() {
+		if (!this.querySelector('[data-comment-form]')) return;
+
 		this.#abortController = new AbortController();
 
 		const { signal } = this.#abortController;
@@ -81,7 +92,7 @@ export class CommentsSectionElement extends BaseElement {
 	disconnectedCallback() {
 		this.#abortController?.abort();
 		this.#abortController = undefined;
-		void this.#widget.remove();
+		void this.#widget?.remove();
 	}
 
 	#clearDetails() {
@@ -205,7 +216,7 @@ export class CommentsSectionElement extends BaseElement {
 		// A challenge may animate, so it stays unloaded until someone opens the form
 		if (!container || this.#form.hidden) return;
 
-		void this.#widget.render(container);
+		void this.#challengeWidget.render(container);
 	}
 
 	#restoreDetails() {
