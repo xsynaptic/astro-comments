@@ -1,5 +1,11 @@
 # @xsynaptic/astro-comments
 
+## 0.9.0
+
+### Minor Changes
+
+- The CLI drops wrangler: the config's `d1` becomes `stores`, named adapters from `./sqlite` (`sqliteFileStore`) and `./cloudflare/node` (`miniflareD1File`, `d1HttpStore`); store commands take `--store <name>` and `schema` takes `--dir`. `openD1LocalBinding` is gone, snapshots key on `store`, and `publishEmailHash` moves from `createD1CommentStore` to `writeCommentsSnapshot`
+
 ## 0.8.0
 
 ### Minor Changes

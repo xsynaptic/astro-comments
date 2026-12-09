@@ -6,7 +6,7 @@ export {
 } from '#snapshot/snapshot.ts';
 export type {
 	CommentsSnapshot,
-	CommentsTarget,
 	SnapshotLocation,
+	SnapshotOptions,
 	SnapshotTally,
 } from '#snapshot/snapshot.ts';

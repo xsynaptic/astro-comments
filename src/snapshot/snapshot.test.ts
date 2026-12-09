@@ -46,7 +46,7 @@ function storeOf(rows: Array<ApprovedComment>): CommentModerationStore {
 
 test('writes what a build reads back, into a directory it creates, leaving no temporary file', async () => {
 	const rows = [approved('a', 'posts/one'), approved('b', 'posts/two')];
-	const location = { directory: path.join(directory, 'cache'), target: 'local' } as const;
+	const location = { directory: path.join(directory, 'cache'), store: 'local' } as const;
 
 	const tally = await writeCommentsSnapshot(storeOf(rows), location);
 
@@ -59,23 +59,23 @@ test('writes what a build reads back, into a directory it creates, leaving no te
 	expect(await readdir(location.directory)).toEqual(['approved-local.json']);
 });
 
-test('keeps local and remote pulls apart', async () => {
+test("keeps each store's pulls apart", async () => {
 	await writeCommentsSnapshot(storeOf([approved('a', 'posts/one')]), {
 		directory,
-		target: 'local',
+		store: 'local',
 	});
 
-	await expect(readCommentsSnapshot({ directory, target: 'remote' })).rejects.toThrow(
+	await expect(readCommentsSnapshot({ directory, store: 'remote' })).rejects.toThrow(
 		`${path.join(directory, 'approved-remote.json')} (ENOENT`,
 	);
 });
 
 test('a missing snapshot fails a required read, and warns and reads as empty otherwise', async () => {
-	const location = { directory, target: 'local' } as const;
+	const location = { directory, store: 'local' } as const;
 	const warn = vi.spyOn(console, 'warn').mockImplementation(vi.fn());
 
 	await expect(readApprovedComments(location, { isRequired: true })).rejects.toThrow(
-		'run astro-comments pull --local',
+		'run astro-comments pull --store local',
 	);
 	expect(await readApprovedComments(location, { isRequired: false })).toEqual([]);
 	expect(warn).toHaveBeenCalledOnce();
@@ -84,7 +84,7 @@ test('a missing snapshot fails a required read, and warns and reads as empty oth
 });
 
 test('writes one row per line, so an approval between pulls adds its own line and changes no other row', async () => {
-	const location = { directory, target: 'remote' } as const;
+	const location = { directory, store: 'remote' } as const;
 	const first = approved('a', 'posts/one');
 	const added = approved('b', 'posts/one');
 	const last = approved('c', 'posts/two');
@@ -103,4 +103,28 @@ test('writes one row per line, so an approval between pulls adds its own line an
 		`${JSON.stringify(added)},`,
 	]);
 	expect(linesBefore.filter((line) => !linesAfter.includes(line))).toEqual([]);
+});
+
+test('publishes the email hash only when asked', async () => {
+	const location = { directory, store: 'remote' } as const;
+	const hashed = { ...approved('a', 'posts/one'), emailHash: 'a-hash' };
+
+	await writeCommentsSnapshot(storeOf([hashed]), location);
+	const [withheld] = await readApprovedComments(location, { isRequired: true });
+
+	await writeCommentsSnapshot(storeOf([hashed]), location, { publishEmailHash: true });
+	const [published] = await readApprovedComments(location, { isRequired: true });
+
+	expect(withheld).not.toHaveProperty('emailHash');
+	expect(published).toEqual(hashed);
+});
+
+test('refuses a store name that would leave the snapshot directory, even on an optional read', async () => {
+	await expect(
+		writeCommentsSnapshot(storeOf([]), { directory, store: '../escape' }),
+	).rejects.toThrow('hyphens and underscores only, not ../escape');
+	await expect(
+		readApprovedComments({ directory, store: 'pre/view' }, { isRequired: false }),
+	).rejects.toThrow('not pre/view');
+	expect(await readdir(directory)).toEqual([]);
 });

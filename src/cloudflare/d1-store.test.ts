@@ -226,13 +226,11 @@ describe('moderation', () => {
 		]);
 	});
 
-	test('answers an approved comment in the render shape, with no private column', async () => {
+	test('answers an approved comment in the render shape, with no private column but the email hash', async () => {
 		database.exec(`INSERT INTO comments (id, thread, parent_id, author, author_email, author_url, email_hash, is_owner, body, status, source, created_at, ip_hash)
 VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'https://example.test/', 'a-hash', 1, 'Thanks.', 'approved', 'wordpress', '2020-01-01T00:00:00.000Z', 'ip-hash')`);
 
-		await expect(
-			createD1CommentStore(createBinding(), { publishEmailHash: true }).listApproved(),
-		).resolves.toEqual([
+		await expect(createD1CommentStore(createBinding()).listApproved()).resolves.toEqual([
 			{
 				author: 'Basilisk',
 				authorUrl: 'https://example.test/',
@@ -245,15 +243,6 @@ VALUES ('wp-2', 'mixes/voyager', 'wp-1', 'Basilisk', 'owner@example.test', 'http
 				thread: 'mixes/voyager',
 			},
 		]);
-	});
-
-	test('leaves the email hash out of approved comments unless told to publish it', async () => {
-		database.exec(`INSERT INTO comments (id, thread, author, email_hash, body, status, created_at)
-VALUES ('hashed', 'mixes/voyager', 'Reader', 'a-hash', 'Hello.', 'approved', '2020-01-01T00:00:00.000Z')`);
-
-		const [comment] = await createD1CommentStore(createBinding()).listApproved();
-
-		expect(comment).not.toHaveProperty('emailHash');
 	});
 
 	test('sets the status of every id it is given, past the bound parameter cap, and counts them', async () => {

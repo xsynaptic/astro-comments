@@ -14,6 +14,7 @@ export default defineConfig({
 		index: 'src/index.ts',
 		render: 'src/render/index.ts',
 		snapshot: 'src/snapshot/index.ts',
+		sqlite: 'src/sqlite/index.ts',
 	},
 	format: 'esm',
 	publint: true,

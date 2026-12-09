@@ -15,7 +15,9 @@ import {
 	reportOrphans,
 } from '#cli/commands.ts';
 import { loadCommentsConfig } from '#cli/config.ts';
-import { resolveMigrationsDirectory, writeSchemaMigration } from '#cli/schema.ts';
+import { writeSchemaMigration } from '#cli/schema.ts';
+
+type Command = (loadConfig: () => Promise<CommentsConfig>) => Promise<void>;
 
 const usage = `Usage: astro-comments <command> [options]
 
@@ -28,10 +30,11 @@ Commands:
   delete <id>          Erase one comment after a prompt, or at once with --yes; pulls if it was approved
   pull                 Write the approved comments snapshot
   orphans              List threads the built registry does not hold
-  schema               Write the comments table as the next migration in the D1 binding's migrations_dir
+  schema               Write the comments table as the next migration in --dir
 
 Options:
-  --local              Use the local D1 database rather than the remote one
+  --store <name>       The config's store to work on; every command but schema needs one
+  --dir <path>         The migrations directory schema writes into
   --env-file <path>    Load environment variables before the config; repeatable, the last file wins
   --json               Print pending as JSON
   -y, --yes            Delete without the prompt
@@ -46,7 +49,9 @@ const decisionCommands = {
 try {
 	await run();
 } catch (error) {
-	console.error(styleText('red', error instanceof Error ? error.message : String(error)));
+	const cause: unknown = error instanceof SuppressedError ? error.suppressed : error;
+
+	console.error(styleText('red', cause instanceof Error ? cause.message : String(cause)));
 	process.exitCode = 1;
 }
 
@@ -68,23 +73,50 @@ async function run(): Promise<void> {
 		if (existsSync(file)) process.loadEnvFile(file);
 	}
 
-	await execute(await loadCommentsConfig(process.cwd()));
+	await execute(() => loadCommentsConfig(process.cwd()));
 }
 
 function toCommand(
 	command: string,
 	operands: Array<string>,
-	{ json, local, yes }: { json: boolean; local: boolean; yes: boolean },
-): (config: CommentsConfig) => Promise<void> {
-	const target = local ? 'local' : 'remote';
+	{ dir, json, store, yes }: { dir?: string; json: boolean; store?: string; yes: boolean },
+): Command {
+	if (command === 'schema') return toSchemaCommand(operands, dir);
 
+	const run = toStoreCommand(command, operands, { isConfirmed: yes, isJson: json });
+
+	if (store === undefined) throw new Error(`${command} needs --store <name>`);
+
+	return async (loadConfig) => {
+		await run(await loadConfig(), store);
+	};
+}
+
+function toSchemaCommand(operands: Array<string>, dir: string | undefined): Command {
+	if (operands.length > 0)
+		throw new Error('schema takes no operands; name the directory with --dir');
+
+	if (dir === undefined) throw new Error('schema needs --dir <path>');
+
+	return async () => {
+		const written = await writeSchemaMigration(path.resolve(dir));
+
+		console.log(`Wrote ${path.relative(process.cwd(), written)}`);
+	};
+}
+
+function toStoreCommand(
+	command: string,
+	operands: Array<string>,
+	{ isConfirmed, isJson }: { isConfirmed: boolean; isJson: boolean },
+): (config: CommentsConfig, storeName: string) => Promise<void> {
 	if (Object.hasOwn(decisionCommands, command)) {
 		if (operands.length === 0) throw new Error(`${command} needs at least one comment id`);
 
 		const decision = decisionCommands[command as keyof typeof decisionCommands];
 
-		return async (config) => {
-			const { refused } = await decideByIds(config, target, { decision, ids: operands });
+		return async (config, storeName) => {
+			const { refused } = await decideByIds(config, storeName, { decision, ids: operands });
 
 			if (refused.length > 0) process.exitCode = 1;
 		};
@@ -96,36 +128,23 @@ function toCommand(
 
 			if (id === undefined) throw new Error('delete needs a comment id');
 
-			return async (config) => {
-				await deleteComment(config, target, { id, isConfirmed: yes });
+			return async (config, storeName) => {
+				await deleteComment(config, storeName, { id, isConfirmed });
 			};
 		}
 		case 'moderate': {
-			return async (config) => {
-				await moderateComments(config, target);
+			return async (config, storeName) => {
+				await moderateComments(config, storeName);
 			};
 		}
 		case 'orphans': {
-			return (config) => reportOrphans(config, target);
+			return (config, storeName) => reportOrphans(config, storeName);
 		}
 		case 'pending': {
-			return (config) => listPendingComments(config, target, { isJson: json });
+			return (config, storeName) => listPendingComments(config, storeName, { isJson });
 		}
 		case 'pull': {
-			return (config) => printPull(config, target);
-		}
-		case 'schema': {
-			if (operands.length > 0) {
-				throw new Error("schema takes no directory; it writes to the D1 binding's migrations_dir");
-			}
-
-			return async (config) => {
-				const written = await writeSchemaMigration(
-					await resolveMigrationsDirectory(config.d1.local),
-				);
-
-				console.log(`Wrote ${path.relative(process.cwd(), written)}`);
-			};
+			return (config, storeName) => printPull(config, storeName);
 		}
 		default: {
 			throw new Error(`Unknown command ${command}; run astro-comments --help`);
@@ -138,10 +157,11 @@ function readArguments() {
 		return parseArgs({
 			allowPositionals: true,
 			options: {
+				dir: { type: 'string' },
 				'env-file': { multiple: true, type: 'string' },
 				help: { default: false, short: 'h', type: 'boolean' },
 				json: { default: false, type: 'boolean' },
-				local: { default: false, type: 'boolean' },
+				store: { type: 'string' },
 				yes: { default: false, short: 'y', type: 'boolean' },
 			},
 		});

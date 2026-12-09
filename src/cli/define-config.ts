@@ -1,15 +1,19 @@
 import { z } from 'zod';
 
-// Optional until a remote command needs them
+import type { CommentStoreAdapter } from '#store.ts';
+
+import { storeNameSchema } from '#snapshot/snapshot.ts';
+
+const commentStoreAdapterSchema = z.custom<CommentStoreAdapter>(
+	(value) =>
+		typeof value === 'object' &&
+		value !== null &&
+		'open' in value &&
+		typeof value.open === 'function',
+	'A store must be an adapter with an open() method',
+);
+
 export const commentsConfigSchema = z.object({
-	d1: z.object({
-		local: z.object({ binding: z.string(), configPath: z.string() }),
-		remote: z.object({
-			accountId: z.string().optional(),
-			apiToken: z.string().optional(),
-			databaseId: z.string().optional(),
-		}),
-	}),
 	ignoredOrphans: z.array(z.string()).default([]),
 	owners: z
 		.record(
@@ -23,10 +27,11 @@ export const commentsConfigSchema = z.object({
 		.default({}),
 	publishEmailHash: z.boolean().default(false),
 	snapshotDirectory: z.string(),
+	stores: z.record(storeNameSchema, commentStoreAdapterSchema),
 	threadRegistry: z.string(),
 });
 
-export type CommentsConfig = z.output<typeof commentsConfigSchema>;
+export type CommentsConfig = z.output<typeof commentsConfigSchema> & { directory: string };
 
 type CommentsConfigInput = z.input<typeof commentsConfigSchema>;
 

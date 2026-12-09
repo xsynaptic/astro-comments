@@ -7,11 +7,20 @@ import type { CommentModerationStore } from '#store.ts';
 
 import { approvedCommentSchema } from '#schemas.ts';
 
-export type CommentsTarget = 'local' | 'remote';
+const storeNamePattern = /^[\w-]+$/;
+
+const storeNameRule = 'A store name takes letters, digits, hyphens and underscores only';
+
+export const storeNameSchema = z.string().regex(storeNamePattern, storeNameRule);
 
 export interface SnapshotLocation {
 	directory: string;
-	target: CommentsTarget;
+	store: string;
+}
+
+export interface SnapshotOptions {
+	// The hash is an unsalted SHA-256, so anyone holding an address can test it against a published one
+	publishEmailHash?: boolean;
 }
 
 export const commentsSnapshotSchema = z.object({
@@ -31,6 +40,8 @@ export async function readApprovedComments(
 	location: SnapshotLocation,
 	{ isRequired }: { isRequired: boolean },
 ): Promise<Array<ApprovedComment>> {
+	assertStoreName(location.store);
+
 	try {
 		const { rows } = await readCommentsSnapshot(location);
 
@@ -51,21 +62,22 @@ export async function readCommentsSnapshot(location: SnapshotLocation): Promise<
 		return commentsSnapshotSchema.parse(JSON.parse(await readFile(filePath, 'utf8')));
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
-		const pull =
-			location.target === 'local' ? 'astro-comments pull --local' : 'astro-comments pull';
 
-		throw new Error(`No usable comments snapshot at ${filePath} (${reason}); run ${pull}`, {
-			cause: error,
-		});
+		throw new Error(
+			`No usable comments snapshot at ${filePath} (${reason}); run astro-comments pull --store ${location.store}`,
+			{ cause: error },
+		);
 	}
 }
 
 export async function writeCommentsSnapshot(
 	store: CommentModerationStore,
 	location: SnapshotLocation,
+	{ publishEmailHash = false }: SnapshotOptions = {},
 ): Promise<SnapshotTally> {
 	const filePath = toSnapshotFile(location);
-	const [rows, pending] = await Promise.all([store.listApproved(), store.listPending()]);
+	const [approved, pending] = await Promise.all([store.listApproved(), store.listPending()]);
+	const rows = publishEmailHash ? approved : approved.map((row) => withoutEmailHash(row));
 
 	await mkdir(path.dirname(filePath), { recursive: true });
 	await writeFile(`${filePath}.tmp`, serializeSnapshot(new Date().toISOString(), rows));
@@ -81,7 +93,21 @@ function serializeSnapshot(pulledAt: string, rows: Array<ApprovedComment>): stri
 	return `{"pulledAt":${JSON.stringify(pulledAt)},"rows":[\n${lines}\n]}\n`;
 }
 
-// Local and remote pulls write separate files, so a production build never reads local data
-function toSnapshotFile({ directory, target }: SnapshotLocation): string {
-	return path.join(directory, `approved-${target}.json`);
+// Each store writes its own file, so a production build never reads local data
+function toSnapshotFile({ directory, store }: SnapshotLocation): string {
+	assertStoreName(store);
+
+	return path.join(directory, `approved-${store}.json`);
+}
+
+function assertStoreName(store: string): void {
+	if (!storeNamePattern.test(store)) throw new Error(`${storeNameRule}, not ${store}`);
+}
+
+function withoutEmailHash(row: ApprovedComment): ApprovedComment {
+	const published = { ...row };
+
+	delete published.emailHash;
+
+	return published;
 }

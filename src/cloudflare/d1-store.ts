@@ -34,6 +34,9 @@ const selectApprovedParent = `SELECT thread FROM comments WHERE id = ? AND statu
 
 const approvedColumns = 'id, thread, parent_id, author, author_url, is_owner, body, created_at';
 
+// `id` breaks ties so a row keeps its line in the snapshot from one pull to the next
+const selectApproved = `SELECT ${approvedColumns}, email_hash FROM comments WHERE status = 'approved' ORDER BY thread, created_at, id`;
+
 const selectPending = `SELECT ${storedColumns} FROM comments WHERE status = 'pending' ORDER BY created_at`;
 
 const selectComment = `SELECT ${storedColumns} FROM comments WHERE id = ?`;
@@ -53,19 +56,7 @@ const countRowSchema = z.object({ total: z.number() });
 
 const parentRowSchema = z.object({ thread: z.string() });
 
-export interface D1CommentStoreOptions {
-	// The hash is an unsalted SHA-256, so anyone holding an address can test it against a published one
-	publishEmailHash?: boolean;
-}
-
-export function createD1CommentStore(
-	database: D1Binding,
-	{ publishEmailHash = false }: D1CommentStoreOptions = {},
-): CommentModerationStore & CommentStore {
-	// `id` breaks ties so a row keeps its line in the snapshot from one pull to the next
-	const selectApproved = `SELECT ${approvedColumns}${publishEmailHash ? ', email_hash' : ''}
-FROM comments WHERE status = 'approved' ORDER BY thread, created_at, id`;
-
+export function createD1CommentStore(database: D1Binding): CommentModerationStore & CommentStore {
 	return {
 		async countRecentComments(ipHash, since) {
 			const row = await database.prepare(countRecent).bind(since, ipHash).first();

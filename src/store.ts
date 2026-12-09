@@ -24,6 +24,14 @@ export interface CommentModerationStore {
 	setStatus: (ids: Array<string>, status: CommentStatus) => Promise<number>;
 }
 
+export interface CommentStoreContext {
+	configDirectory: string;
+}
+
+export interface CommentStoreAdapter {
+	open: (context: CommentStoreContext) => Promise<AsyncDisposable & CommentModerationStore>;
+}
+
 // Stored as `pending` from the `web` source; the store supplies both
 export interface NewComment {
 	author: string;

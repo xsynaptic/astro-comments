@@ -6,18 +6,28 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
 	writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { styleText } from 'node:util';
 
 interface Run {
 	status: null | number;
 	stderr: string;
 	stdout: string;
+}
+
+interface Site {
+	createDatabase: (directory: string) => Run;
+	files: Record<string, string>;
+	name: string;
+	persistTo?: string;
+	readStatuses?: (directory: string) => Run;
 }
 
 const repository = path.resolve(import.meta.dirname, '../..');
@@ -28,7 +38,8 @@ const manifest = JSON.parse(readFileSync(path.join(repository, 'package.json'), 
 const browserEntries = new Set(['./cloudflare/widget', './element']);
 const entries = Object.keys(manifest.exports).filter((entry) => !entry.includes('*'));
 const owner = 'owner@example.test';
-const project = mkdtempSync(path.join(tmpdir(), 'astro-comments-consumer-'));
+// Real, since the bin reports paths from its working directory and macOS links its temporary one
+const project = realpathSync(mkdtempSync(path.join(tmpdir(), 'astro-comments-consumer-')));
 
 function run(
 	command: string,
@@ -89,8 +100,20 @@ function isSuccessful(result: Run): boolean {
 	return result.status === 0;
 }
 
-function bin(...args: Array<string>): Run {
-	return run(path.join(project, 'node_modules/.bin/astro-comments'), [...args, '--local']);
+function bin(site: Site, ...args: Array<string>): Run {
+	return run(path.join(project, 'node_modules/.bin/astro-comments'), args, siteDirectory(site));
+}
+
+function siteDirectory({ name }: Site): string {
+	return path.join(project, 'sites', name);
+}
+
+function tool(name: string, args: Array<string>, directory: string): Run {
+	return run(path.join(project, 'node_modules/.bin', name), args, directory, {
+		...process.env,
+		CF_SEND_TELEMETRY: 'false',
+		WRANGLER_SEND_METRICS: 'false',
+	});
 }
 
 // Pinned to what this repository installed, so the pnpm store answers without the network
@@ -107,8 +130,8 @@ function write(file: string, contents: string): void {
 	writeFileSync(path.join(project, file), contents);
 }
 
-function readSnapshot(): Array<{ id: string; isOwner: boolean }> {
-	const file = path.join(project, 'node_modules/.cache/comments/approved-local.json');
+function readSnapshot(site: Site): Array<{ id: string; isOwner: boolean }> {
+	const file = path.join(siteDirectory(site), 'snapshots/approved-local.json');
 
 	return (
 		JSON.parse(readFileSync(file, 'utf8')) as { rows: Array<{ id: string; isOwner: boolean }> }
@@ -157,6 +180,7 @@ write(
 	JSON.stringify({
 		dependencies: {
 			'@types/node': installedVersion('@types/node'),
+			cf: installedVersion('cf'),
 			[manifest.name]: `file:./${String(tarball)}`,
 			typescript: installedVersion('typescript'),
 			wrangler: installedVersion('wrangler'),
@@ -192,130 +216,231 @@ write(
 );
 check('imports every entry in Node', run('node', ['import-all.mjs']), isSuccessful);
 
-write(
-	'wrangler.jsonc',
-	JSON.stringify({
-		compatibility_date: '2026-11-01',
-		d1_databases: [
-			{
-				binding: 'DB',
-				database_id: 'local',
-				database_name: 'comments',
-				migrations_dir: 'migrations',
-			},
-		],
-		name: 'consumer',
-	}),
+check(
+	'prints the usage for --help',
+	run(path.join(project, 'node_modules/.bin/astro-comments'), ['--help']),
+	(result) => isSuccessful(result) && result.stdout.includes('approve <id...>'),
 );
-write(
-	'astro-comments.config.ts',
-	`import { defineCommentsConfig } from '${manifest.name}/config';
+
+const seed = `INSERT INTO comments (id, thread, author, author_email, body, created_at) VALUES ('mine', 'posts/hello', 'Owner', '${owner}', 'From the site.', '2020-01-01T00:00:01.000Z'), ('theirs', 'posts/gone', 'Reader', NULL, 'From a reader.', '2020-01-01T00:00:02.000Z'), ('junk', 'posts/hello', 'Bot', NULL, 'Buy now.', '2020-01-01T00:00:03.000Z');\n`;
+
+function miniflareConfig(databaseIdSource: string, persistTo: string): string {
+	return `import { miniflareD1File } from '${manifest.name}/cloudflare/node';
+import { defineCommentsConfig } from '${manifest.name}/config';
+import { sqliteFileStore } from '${manifest.name}/sqlite';
+${databaseIdSource}
+export default defineCommentsConfig({
+	owners: { site: ['${owner}'] },
+	snapshotDirectory: 'snapshots',
+	stores: {
+		local: sqliteFileStore(miniflareD1File({ databaseId, persistTo: '${persistTo}' })),
+		stale: sqliteFileStore(miniflareD1File({ databaseId: 'not-the-database', persistTo: '${persistTo}' })),
+	},
+	threadRegistry: 'dist/comment-threads.json',
+});
+`;
+}
+
+const databaseId = '00000000-0000-4000-8000-00000000c0de';
+
+const sites: Array<Site> = [
+	{
+		createDatabase: (directory) =>
+			tool('wrangler', ['d1', 'migrations', 'apply', 'DB', '--local'], directory),
+		files: {
+			'astro-comments.config.ts': miniflareConfig(
+				`\nconst databaseId = '${databaseId}';\n`,
+				'.wrangler/state',
+			),
+			'wrangler.jsonc': JSON.stringify({
+				compatibility_date: '2026-11-01',
+				d1_databases: [{ binding: 'DB', database_id: databaseId, database_name: 'comments' }],
+				name: 'consumer',
+			}),
+		},
+		name: 'wrangler',
+		persistTo: '.wrangler/state',
+		readStatuses: (directory) =>
+			tool(
+				'wrangler',
+				[
+					'd1',
+					'execute',
+					'DB',
+					'--local',
+					'--json',
+					'--command',
+					'SELECT id, status FROM comments ORDER BY id',
+				],
+				directory,
+			),
+	},
+	{
+		createDatabase: (directory) =>
+			tool(
+				'cf',
+				['d1', 'migrations', 'apply', databaseId, '--local', '--dir', 'migrations'],
+				directory,
+			),
+		files: {
+			'astro-comments.config.ts': miniflareConfig(
+				`import cloudflare from './cloudflare.config.ts';
+
+const databaseId = cloudflare.bindings.DB.id;
+
+if (!databaseId) throw new Error('cloudflare.config.ts gives DB no id');
+`,
+				'.cloudflare/state',
+			),
+			'cloudflare.config.ts': `import { bindings, defineConfig } from 'cf/config';
+
+export default defineConfig({
+	bindings: { DB: bindings.d1({ id: '${databaseId}', name: 'comments' }) },
+	compatibilityDate: '2026-11-01',
+	main: 'worker.ts',
+	name: 'consumer',
+});
+`,
+			'worker.ts': 'export default { fetch: () => new Response() };\n',
+		},
+		name: 'cf',
+		persistTo: '.cloudflare/state',
+	},
+	{
+		createDatabase: (directory) => {
+			const database = new DatabaseSync(path.join(directory, 'comments.sqlite'));
+			const migrations = path.join(directory, 'migrations');
+			const files = readdirSync(migrations).toSorted((first, second) =>
+				first.localeCompare(second),
+			);
+
+			for (const file of files) database.exec(readFileSync(path.join(migrations, file), 'utf8'));
+
+			database.close();
+
+			return { status: 0, stderr: '', stdout: '' };
+		},
+		files: {
+			'astro-comments.config.ts': `import { defineCommentsConfig } from '${manifest.name}/config';
+import { sqliteFileStore } from '${manifest.name}/sqlite';
 
 export default defineCommentsConfig({
-	d1: { local: { binding: 'DB', configPath: 'wrangler.jsonc' }, remote: {} },
 	owners: { site: ['${owner}'] },
-	snapshotDirectory: 'node_modules/.cache/comments',
+	snapshotDirectory: 'snapshots',
+	stores: { local: sqliteFileStore('comments.sqlite') },
 	threadRegistry: 'dist/comment-threads.json',
 });
 `,
-);
-write('dist/comment-threads.json', JSON.stringify({ 'posts/hello': { path: '/hello/' } }));
-// Wrangler announces a `.dev.vars` on stdout, which `pending --json` must keep out of its output
-write('.dev.vars', 'TURNSTILE_SECRET_KEY=local\n');
-
-check(
-	'prints the usage for --help',
-	bin('--help'),
-	(result) => isSuccessful(result) && result.stdout.includes('approve <id...>'),
-);
-check(
-	'writes the schema migration into the migrations_dir it creates',
-	run(path.join(project, 'node_modules/.bin/astro-comments'), ['schema']),
-	(result) => isSuccessful(result) && existsSync(path.join(project, 'migrations')),
-);
-check(
-	'applies it to the local D1',
-	run('pnpm', ['exec', 'wrangler', 'd1', 'migrations', 'apply', 'DB', '--local']),
-	isSuccessful,
-);
-check(
-	'seeds pending comments',
-	run('pnpm', [
-		'exec',
-		'wrangler',
-		'd1',
-		'execute',
-		'DB',
-		'--local',
-		'--command',
-		`INSERT INTO comments (id, thread, author, author_email, body, created_at) VALUES ('mine', 'posts/hello', 'Owner', '${owner}', 'From the site.', '2020-01-01T00:00:01.000Z'), ('theirs', 'posts/gone', 'Reader', NULL, 'From a reader.', '2020-01-01T00:00:02.000Z'), ('junk', 'posts/hello', 'Bot', NULL, 'Buy now.', '2020-01-01T00:00:03.000Z');`,
-	]),
-	isSuccessful,
-);
-
-check(
-	'lists the queue as JSON on stdout alone, flagging the owner candidate',
-	bin('pending', '--json'),
-	(result) => {
-		const rows = JSON.parse(result.stdout) as Array<{ id: string; isOwnerCandidate: boolean }>;
-
-		return (
-			isSuccessful(result) &&
-			rows.map((row) => `${row.id}:${String(row.isOwnerCandidate)}`).join(',') ===
-				'mine:true,theirs:false,junk:false'
-		);
+		},
+		name: 'plain',
 	},
-);
-check(
-	'approves by id, the candidate as the Owner, and pulls',
-	bin('approve', 'mine', 'theirs'),
-	(result) => {
-		const snapshot = readSnapshot();
+];
 
-		return (
-			isSuccessful(result) &&
-			snapshot.length === 2 &&
-			snapshot.find((row) => row.id === 'mine')?.isOwner === true
+for (const site of sites) {
+	const label = (text: string) => `${site.name}: ${text}`;
+	const directory = `sites/${site.name}`;
+
+	for (const [file, contents] of Object.entries(site.files))
+		write(`${directory}/${file}`, contents);
+	write(
+		`${directory}/dist/comment-threads.json`,
+		JSON.stringify({ 'posts/hello': { path: '/hello/' } }),
+	);
+
+	check(
+		label('writes the schema migration into the --dir it creates'),
+		bin(site, 'schema', '--dir', 'migrations'),
+		(result) => isSuccessful(result) && existsSync(path.join(siteDirectory(site), 'migrations')),
+	);
+	write(`${directory}/migrations/0002_seed.sql`, seed);
+	check(
+		label('creates the database the site owns'),
+		site.createDatabase(siteDirectory(site)),
+		isSuccessful,
+	);
+	check(
+		label('lists the queue as JSON on stdout alone, flagging the owner candidate'),
+		bin(site, 'pending', '--json', '--store', 'local'),
+		(result) => {
+			const rows = JSON.parse(result.stdout) as Array<{ id: string; isOwnerCandidate: boolean }>;
+
+			return (
+				isSuccessful(result) &&
+				rows.map((row) => `${row.id}:${String(row.isOwnerCandidate)}`).join(',') ===
+					'mine:true,theirs:false,junk:false'
+			);
+		},
+	);
+	check(
+		label('approves by id, the candidate as the Owner, and pulls'),
+		bin(site, 'approve', 'mine', 'theirs', '--store', 'local'),
+		(result) => {
+			const snapshot = readSnapshot(site);
+
+			return (
+				isSuccessful(result) &&
+				snapshot.length === 2 &&
+				snapshot.find((row) => row.id === 'mine')?.isOwner === true
+			);
+		},
+	);
+	check(label('marks spam by id'), bin(site, 'spam', 'junk', '--store', 'local'), isSuccessful);
+	check(
+		label('refuses to decide a comment twice'),
+		bin(site, 'reject', 'junk', '--store', 'local'),
+		(result) => result.status === 1 && result.stderr.includes('already spam'),
+	);
+	check(
+		label('reports the orphaned thread'),
+		bin(site, 'orphans', '--store', 'local'),
+		(result) => isSuccessful(result) && result.stdout.includes('posts/gone'),
+	);
+	check(
+		label('refuses delete without --yes and a terminal'),
+		bin(site, 'delete', 'theirs', '--store', 'local'),
+		(result) => result.status === 1 && result.stderr.includes('--yes'),
+	);
+	check(
+		label('deletes with --yes and pulls'),
+		bin(site, 'delete', 'theirs', '--yes', '--store', 'local'),
+		(result) => isSuccessful(result) && readSnapshot(site).length === 1,
+	);
+	check(
+		label('pulls'),
+		bin(site, 'pull', '--store', 'local'),
+		(result) => isSuccessful(result) && result.stdout.includes('1 approved comment'),
+	);
+
+	if (site.readStatuses) {
+		check(
+			label('leaves its decisions where the tool reads them'),
+			site.readStatuses(siteDirectory(site)),
+			(result) => {
+				const [{ results }] = JSON.parse(result.stdout) as [
+					{ results: Array<{ id: string; status: string }> },
+				];
+
+				return (
+					isSuccessful(result) &&
+					results.map((row) => `${row.id}:${row.status}`).join(',') === 'junk:spam,mine:approved'
+				);
+			},
 		);
-	},
-);
-check('marks spam by id', bin('spam', 'junk'), isSuccessful);
-check(
-	'refuses to decide a comment twice',
-	bin('reject', 'junk'),
-	(result) => result.status === 1 && result.stderr.includes('already spam'),
-);
-check(
-	'reports the orphaned thread',
-	bin('orphans'),
-	(result) => isSuccessful(result) && result.stdout.includes('posts/gone'),
-);
-check(
-	'refuses delete without --yes and a terminal',
-	bin('delete', 'theirs'),
-	(result) => result.status === 1 && result.stderr.includes('--yes'),
-);
-check(
-	'deletes with --yes and pulls',
-	bin('delete', 'theirs', '--yes'),
-	(result) => isSuccessful(result) && readSnapshot().length === 1,
-);
-check(
-	'pulls',
-	bin('pull'),
-	(result) => isSuccessful(result) && result.stdout.includes('1 approved comment'),
-);
+	}
 
-// Without a `.dev.vars`, wrangler would load `.env` into the proxy as secrets; logging at `log` shows whether it did
-rmSync(path.join(project, '.dev.vars'));
-write('.env', 'DEPLOY_TOKEN=never-in-the-proxy\n');
-check(
-	"never reads the site's .env into the local proxy",
-	run(path.join(project, 'node_modules/.bin/astro-comments'), ['pending', '--local'], project, {
-		...process.env,
-		WRANGLER_LOG: 'log',
-	}),
-	(result) => isSuccessful(result) && !`${result.stdout}${result.stderr}`.includes('.env'),
-);
+	const { persistTo } = site;
+
+	if (persistTo === undefined) continue;
+
+	check(
+		label('fails on a database id the tool never wrote, naming the path it looked for'),
+		bin(site, 'pending', '--store', 'stale'),
+		(result) =>
+			result.status === 1 &&
+			result.stderr.includes(
+				`No SQLite database at ${path.join(siteDirectory(site), persistTo, 'v3', 'd1')}`,
+			),
+	);
+}
 
 rmSync(project, { recursive: true });
