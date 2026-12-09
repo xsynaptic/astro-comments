@@ -4,7 +4,7 @@
 
 ### Minor Changes
 
-- - `./snapshot` reads and writes by `{ directory, target }` and adds `readApprovedComments`; `createCommentCatalog` replaces `gatherComments`, `pullComments` replaces `openCommentStore`, and `./cloudflare/node` adds `createSqliteD1Binding`
+- `./snapshot` reads and writes by `{ directory, target }` and adds `readApprovedComments`; `createCommentCatalog` replaces `gatherComments`, `pullComments` replaces `openCommentStore`, and `./cloudflare/node` adds `createSqliteD1Binding`
 
 ## 0.7.1
 
