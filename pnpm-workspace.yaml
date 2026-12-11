@@ -4,12 +4,6 @@ packages:
 
 # Intended to mitigate supply chain attacks
 minimumReleaseAge: 1440
-minimumReleaseAgeExclude:
-  - '@cloudflare/build-output-utils@1.0.0'
-  - '@cloudflare/config@1.0.0'
-  - '@cloudflare/runtime-types@1.0.0'
-  - cf@1.0.0
-  - miniflare@5.20261207.0
 verifyDepsBeforeRun: error
 strictDepBuilds: true
 
