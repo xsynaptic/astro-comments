@@ -1,4 +1,3 @@
-/* eslint-disable unicorn/no-null -- D1 answers and takes `null`, so the binding over SQLite must too */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';

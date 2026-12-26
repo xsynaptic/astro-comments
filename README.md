@@ -53,7 +53,7 @@ export default defineCommentsConfig({
 
 A store opens only when a command names it, and each writes its own snapshot, `approved-<name>.json`. Any object whose `open()` resolves to an `AsyncDisposable` `CommentModerationStore` can be a store. Its `decide` must touch pending comments only and answer the ids it decided, since moderation relies on a decision being one-way.
 
-`miniflareD1File` locates the SQLite file that wrangler, cf and Cloudflare's Vite plugin keep for a local D1. `persistTo` is the tool's persist root, relative to the config; `databaseId` is the id wrangler keys it by, `preview_database_id` when set. A cf site can pass `cloudflare.bindings.DB.id` from its own `cloudflare.config.ts`. The layout is miniflare's, not a published API, and is verified against wrangler 4.171 and cf 1.0.0.
+`miniflareD1File` locates the SQLite file that wrangler, cf and Cloudflare's Vite plugin keep for a local D1. `persistTo` is the tool's persist root, relative to the config; `databaseId` is the id wrangler keys it by, `preview_database_id` when set. A cf site can pass `cloudflare.bindings.DB.id` from its own `cloudflare.config.ts`. The layout is miniflare's, not a published API, and is verified against wrangler 4.177 and cf 1.4.0.
 
 | Tool                                                               | Default persist root |
 | ------------------------------------------------------------------ | -------------------- |

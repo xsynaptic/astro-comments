@@ -30,13 +30,10 @@ export interface ThreadEntry {
 export function buildThreadRegistry(entries: Iterable<ThreadEntry>): ThreadRegistry {
 	const registry = new Map<string, ThreadPage>();
 
-	for (const { closesAt, formerKeys = [], key: currentKey, owners, path } of entries) {
-		const page: ThreadPage = { path };
+	for (const entry of entries) {
+		const page = toThreadPage(entry);
 
-		if (closesAt !== undefined) page.closesAt = closesAt;
-		if (owners !== undefined) page.owners = owners;
-
-		for (const key of [currentKey, ...formerKeys]) {
+		for (const key of [entry.key, ...(entry.formerKeys ?? [])]) {
 			if (!threadKeyPattern.test(key)) throw new Error(`Thread key ${key} is not a valid key`);
 
 			const claimed = registry.get(key);
@@ -53,6 +50,15 @@ export function buildThreadRegistry(entries: Iterable<ThreadEntry>): ThreadRegis
 	}
 
 	return Object.fromEntries(registry);
+}
+
+function toThreadPage({ closesAt, owners, path }: ThreadEntry): ThreadPage {
+	const page: ThreadPage = { path };
+
+	if (closesAt !== undefined) page.closesAt = closesAt;
+	if (owners !== undefined) page.owners = owners;
+
+	return page;
 }
 
 export interface ThreadResolverOptions {

@@ -1,5 +1,11 @@
 # @xsynaptic/astro-comments
 
+## 0.10.1
+
+### Patch Changes
+
+- Raises the minimum `markdown-it` to 15.2.1 and `sanitize-html` to 2.19.0
+
 ## 0.10.0
 
 ### Minor Changes

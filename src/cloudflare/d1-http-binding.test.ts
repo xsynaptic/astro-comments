@@ -77,7 +77,6 @@ describe('the D1 HTTP binding', () => {
 			{
 				errors: [{ code: 10_000, message: 'Authentication error' }],
 				messages: [],
-				// eslint-disable-next-line unicorn/no-null -- Cloudflare's own error shape
 				result: null,
 				success: false,
 			},
@@ -103,7 +102,6 @@ describe('the D1 HTTP binding', () => {
 	test('refuses to bind a SQL NULL before sending anything', async () => {
 		const fetchSpy = stubQuery(answer({ results: [] }));
 
-		// eslint-disable-next-line unicorn/no-null -- the case under test
 		await expect(binding.prepare('SELECT ?').bind(null).all()).rejects.toThrow('SQL NULL');
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});

@@ -135,7 +135,6 @@ function toInsertValues(comment: NewComment): Array<null | number | string> {
 }
 
 function toNullable(value: string | undefined): null | string {
-	// eslint-disable-next-line unicorn/no-null -- D1 takes `null` for a SQL NULL; `undefined` is not a valid bound parameter
 	return value ?? null;
 }
 

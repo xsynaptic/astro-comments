@@ -70,7 +70,6 @@ export function createD1HttpBinding({ accountId, apiToken, databaseId }: D1HttpO
 			},
 			bind: (...bound) => statement(sql, bound),
 			async first() {
-				// eslint-disable-next-line unicorn/no-null -- D1's `first()` answers `null` for no row
 				return toRows(await query(sql, values))[0] ?? null;
 			},
 			async run() {

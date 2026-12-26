@@ -1,4 +1,3 @@
-/* eslint-disable unicorn/no-null -- node:sqlite binds `null` for a SQL NULL */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
@@ -32,20 +31,36 @@ export function createMemoryStore(
 	const insert = database.prepare(insertRow);
 
 	for (const [index, row] of rows.entries()) {
+		const {
+			author = 'Reader',
+			authorEmail = null,
+			authorUrl = null,
+			body = 'A comment.',
+			createdAt = new Date(index * 1000).toISOString(),
+			emailHash = null,
+			id,
+			ipHash = null,
+			isOwner = false,
+			parentId = null,
+			source = 'web',
+			status = 'pending',
+			thread = 'mixes/voyager',
+		} = row;
+
 		insert.run(
-			row.id,
-			row.thread ?? 'mixes/voyager',
-			row.parentId ?? null,
-			row.author ?? 'Reader',
-			row.authorEmail ?? null,
-			row.authorUrl ?? null,
-			row.emailHash ?? null,
-			row.isOwner === true ? 1 : 0,
-			row.body ?? 'A comment.',
-			row.status ?? 'pending',
-			row.source ?? 'web',
-			row.createdAt ?? new Date(index * 1000).toISOString(),
-			row.ipHash ?? null,
+			id,
+			thread,
+			parentId,
+			author,
+			authorEmail,
+			authorUrl,
+			emailHash,
+			Number(isOwner),
+			body,
+			status,
+			source,
+			createdAt,
+			ipHash,
 		);
 	}
 

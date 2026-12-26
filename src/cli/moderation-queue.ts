@@ -45,21 +45,14 @@ export async function runModerationQueue(
 	{ isOwnerCandidate, prompt }: { isOwnerCandidate: OwnerCheck; prompt: ModerationPrompt },
 ): Promise<ModerationTally> {
 	const pending = await store.listPending();
-	const candidateIds = new Set<string>();
-
-	for (const comment of pending) {
-		if (await isOwnerCandidate(comment)) candidateIds.add(comment.id);
-	}
-
+	const candidateIds = await findCandidateIds(pending, isOwnerCandidate);
 	const tally: ModerationTally = { approved: 0, rejected: 0, skipped: 0, spam: 0 };
 
 	if (pending.length === 0) prompt.report({ kind: 'empty' });
 
 	for (const [index, comment] of pending.entries()) {
 		const isCandidate = candidateIds.has(comment.id);
-		// `A` decides the same row as `a` once this is the last one left
-		const available =
-			index === pending.length - 1 ? choices.filter((choice) => choice.key !== 'A') : choices;
+		const available = getAvailableChoices(pending.length - index);
 		const key = await prompt.choose(comment, {
 			choices: available,
 			isCandidate,
@@ -90,19 +83,44 @@ export async function runModerationQueue(
 			continue;
 		}
 
-		const [decided] = await store.decide([comment.id], choice.status, {
-			isOwner: isCandidate && choice.status === 'approved',
-		});
+		const outcome = await decideComment(store, comment.id, choice.status, isCandidate);
 
-		if (decided === undefined) {
-			tally.skipped += 1;
-			prompt.report({ kind: 'missed' });
-			continue;
-		}
-
-		tally[choice.status] += 1;
-		prompt.report({ decision: choice.status, kind: 'decided' });
+		tally[outcome.kind === 'decided' ? outcome.decision : 'skipped'] += 1;
+		prompt.report(outcome);
 	}
 
 	return tally;
+}
+
+function getAvailableChoices(remainingCount: number): ReadonlyArray<ModerationChoice> {
+	// `A` decides the same row as `a` once this is the last one left
+	return remainingCount === 1 ? choices.filter((choice) => choice.key !== 'A') : choices;
+}
+
+async function findCandidateIds(
+	pending: ReadonlyArray<StoredComment>,
+	isOwnerCandidate: OwnerCheck,
+): Promise<Set<string>> {
+	const candidateIds = new Set<string>();
+
+	for (const comment of pending) {
+		if (await isOwnerCandidate(comment)) candidateIds.add(comment.id);
+	}
+
+	return candidateIds;
+}
+
+async function decideComment(
+	store: CommentModerationStore,
+	id: string,
+	decision: CommentDecision,
+	isCandidate: boolean,
+): Promise<Extract<ModerationOutcome, { kind: 'decided' | 'missed' }>> {
+	const [decided] = await store.decide([id], decision, {
+		isOwner: isCandidate && decision === 'approved',
+	});
+
+	if (decided === undefined) return { kind: 'missed' };
+
+	return { decision, kind: 'decided' };
 }

@@ -1,0 +1,20 @@
+{
+	"$schema": "./node_modules/fallow/schema.json",
+	"cache": { "dir": "node_modules/.cache/fallow" },
+	"failOnParseError": true,
+	"rules": {
+		"re-export-cycle": "error",
+		"package-cycle": "error",
+		"code-duplication": "error",
+		"high-cognitive-complexity": "error",
+		"high-cyclomatic-complexity": "error"
+	},
+	"health": {
+		"maxCrap": 0,
+		"maxCognitive": 12
+	},
+	"duplication": {
+		"minTokens": 40,
+		"threshold": 0.01
+	}
+}
